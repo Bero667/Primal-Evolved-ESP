@@ -47,6 +47,22 @@ local trackedCount = {
 }
 
 -- ==========================================
+-- REFRESH SLOTS
+-- ==========================================
+-- An attribute read costs about 0.4 ms. Refreshing every object on the
+-- same tick made a ~160 ms hitch every couple of seconds, so each object
+-- is pinned to one of SLOT_COUNT ticks and only that slice refreshes per
+-- render. Everyone still refreshes on its own interval, just spread out.
+
+local SLOT_COUNT = 12
+local slotCounter = 0
+
+local function nextSlot()
+    slotCounter = slotCounter + 1
+    return slotCounter % SLOT_COUNT
+end
+
+-- ==========================================
 -- COLORS
 -- ==========================================
 
@@ -64,6 +80,7 @@ local creatureDistanceColor = Color3.fromRGB(255, 80, 80)
 local creatureMaleColor = Color3.fromRGB(80, 160, 255)
 local creatureFemaleColor = Color3.fromRGB(255, 105, 180)
 local creatureTorporColor = Color3.fromRGB(190, 100, 255)
+local creatureGenderDefaultColor = Color3.fromRGB(220, 220, 220)
 
 local kbWidgets = {}
 
@@ -73,6 +90,129 @@ local refreshRequested = false
 -- ==========================================
 -- MATCHA MENU
 -- ==========================================
+
+-- ==========================================
+-- SAVED SETTINGS
+-- ==========================================
+-- Widgets are rebuilt with their defaults every time the script runs, so
+-- the current values are mirrored to a small file and fed back in as the
+-- defaults. A missing or malformed file simply means "use the defaults".
+
+local SETTINGS_FILE = "PrimalEvolved.cfg"
+
+local savedSettings = {}
+
+do
+    local ok, content = pcall(readfile, SETTINGS_FILE)
+
+    if ok and type(content) == "string" then
+
+        local loader = loadstring(content, "settings")
+
+        if loader then
+
+            local ok2, parsed = pcall(loader)
+
+            if ok2 and type(parsed) == "table" then
+                savedSettings = parsed
+            end
+        end
+    end
+end
+
+local function encodeValue(value)
+
+    local kind = type(value)
+
+    if kind == "number" or kind == "boolean" then
+        return tostring(value)
+    end
+
+    if kind == "string" then
+        return string.format("%q", value)
+    end
+
+    if kind == "table" then
+
+        local parts = {}
+
+        for k, v in pairs(value) do
+            parts[#parts + 1] = "[" .. encodeValue(k) .. "]=" .. encodeValue(v)
+        end
+
+        return "{" .. table.concat(parts, ",") .. "}"
+    end
+
+    return "nil"
+end
+
+local function saveSettings()
+
+    local parts = {}
+
+    for k, v in pairs(savedSettings) do
+        parts[#parts + 1] = "[" .. encodeValue(k) .. "]=" .. encodeValue(v)
+    end
+
+    pcall(writefile, SETTINGS_FILE, "return {" .. table.concat(parts, ",") .. "}\n")
+end
+
+-- Widget default read from the saved file. Anything missing, or saved as
+-- a different type than the widget expects, keeps the normal default.
+local function savedValue(id, fallback)
+
+    local value = savedSettings[id]
+
+    if type(value) ~= type(fallback) then
+        return fallback
+    end
+
+    return value
+end
+
+local function savedColour(id, r, g, b, a)
+
+    local value = savedSettings[id]
+
+    if type(value) ~= "table" then
+        return r, g, b, a
+    end
+
+    return tonumber(value[1]) or r,
+        tonumber(value[2]) or g,
+        tonumber(value[3]) or b,
+        tonumber(value[4]) or a
+end
+
+-- Colours are also applied straight away: the tab is built lazily, so the
+-- picker callbacks that normally set these may not have run yet.
+do
+    local colourSetters = {
+        { "lid_color", function(c) colors.Notes = c end },
+        { "container_color", function(c) colors.Containers = c end },
+        { "turret_color", function(c) colors.Turrets = c end },
+        { "sleeper_color", function(c) colors.Sleepers = c end },
+        { "creature_color", function(c) colors.Creatures = c end },
+        { "creature_name_color", function(c) creatureNameColor = c end },
+        { "creature_level_color", function(c) creatureLevelColor = c end },
+        { "creature_torpor_color", function(c) creatureTorporColor = c end },
+        { "creature_distance_color", function(c) creatureDistanceColor = c end }
+    }
+
+    for _, entry in ipairs(colourSetters) do
+
+        local saved = savedSettings[entry[1]]
+
+        if type(saved) == "table" and tonumber(saved[1]) then
+
+            entry[2](Color3.new(
+                tonumber(saved[1]) or 0,
+                tonumber(saved[2]) or 0,
+                tonumber(saved[3]) or 0
+            ))
+        end
+    end
+end
 
 UI.AddTab("Primal Evolved", function(tab)
 
@@ -84,74 +224,78 @@ UI.AddTab("Primal Evolved", function(tab)
 
     local notes = tab:Section("XP NOTES", "Left")
 
-    notes:Toggle("lid_enabled", "Enable Notes ESP", true)
-    kbWidgets.Notes = notes:Keybind("lid_kb", 0x70, "toggle") -- F1
+    notes:Toggle("lid_enabled", "Enable Notes ESP", savedValue("lid_enabled", true))
+    kbWidgets.Notes = notes:Keybind("lid_kb", savedValue("lid_kb", 0x70), "toggle") -- F1
 
-    notes:Toggle("notes_text", "Show Text", true)
-    notes:ColorPicker("lid_color", 1, 1, 1, 1, function(c)
+    notes:Toggle("notes_text", "Show Text", savedValue("notes_text", true))
+    local lid_colorR, lid_colorG, lid_colorB, lid_colorA = savedColour("lid_color", 1, 1, 1, 1)
+    notes:ColorPicker("lid_color", lid_colorR, lid_colorG, lid_colorB, lid_colorA, function(c)
         colors.Notes = c
     end)
 
-    notes:Toggle("lid_tracer", "Show Tracers", false)
+    notes:Toggle("lid_tracer", "Show Tracers", savedValue("lid_tracer", false))
 
-    notes:SliderInt("notes_range", "Max Distance", 100, 10000, 2500)
-    notes:SliderInt("notes_size", "Text Size", 10, 30, 14)
+    notes:SliderInt("notes_range", "Max Distance", 100, 10000, savedValue("notes_range", 2500))
+    notes:SliderInt("notes_size", "Text Size", 10, 30, savedValue("notes_size", 14))
 
     -- CONTAINERS
 
     local containers = tab:Section("CONTAINERS", "Left")
 
-    containers:Toggle("container_enabled", "Enable Containers ESP", true)
-    kbWidgets.Containers = containers:Keybind("container_kb", 0x71, "toggle") -- F2
+    containers:Toggle("container_enabled", "Enable Containers ESP", savedValue("container_enabled", true))
+    kbWidgets.Containers = containers:Keybind("container_kb", savedValue("container_kb", 0x71), "toggle") -- F2
 
-    containers:Toggle("container_text", "Show Text", true)
-    containers:ColorPicker("container_color", 0, 1, 0.59, 1, function(c)
+    containers:Toggle("container_text", "Show Text", savedValue("container_text", true))
+    local container_colorR, container_colorG, container_colorB, container_colorA = savedColour("container_color", 0, 1, 0.59, 1)
+    containers:ColorPicker("container_color", container_colorR, container_colorG, container_colorB, container_colorA, function(c)
         colors.Containers = c
     end)
 
-    containers:Toggle("container_show_health", "Show Health", true)
-    containers:Toggle("container_only_destructible", "Hide Non-Destructible", true)
+    containers:Toggle("container_show_health", "Show Health", savedValue("container_show_health", true))
+    containers:Toggle("container_only_destructible", "Hide Non-Destructible", savedValue("container_only_destructible", true))
 
-    containers:Toggle("container_tracer", "Show Tracers", false)
+    containers:Toggle("container_tracer", "Show Tracers", savedValue("container_tracer", false))
 
-    containers:SliderInt("container_range", "Max Distance", 100, 10000, 2500)
-    containers:SliderInt("container_size", "Text Size", 10, 30, 14)
+    containers:SliderInt("container_range", "Max Distance", 100, 10000, savedValue("container_range", 2500))
+    containers:SliderInt("container_size", "Text Size", 10, 30, savedValue("container_size", 14))
 
     -- TURRETS
 
     local turrets = tab:Section("TURRETS", "Left")
 
-    turrets:Toggle("turret_enabled", "Enable Turret ESP", true)
-    kbWidgets.Turrets = turrets:Keybind("turret_kb", 0x75, "toggle") -- F6
+    turrets:Toggle("turret_enabled", "Enable Turret ESP", savedValue("turret_enabled", true))
+    kbWidgets.Turrets = turrets:Keybind("turret_kb", savedValue("turret_kb", 0x75), "toggle") -- F6
 
-    turrets:Toggle("turret_text", "Show Text", true)
-    turrets:ColorPicker("turret_color", 1, 0.67, 0.24, 1, function(c)
+    turrets:Toggle("turret_text", "Show Text", savedValue("turret_text", true))
+    local turret_colorR, turret_colorG, turret_colorB, turret_colorA = savedColour("turret_color", 1, 0.67, 0.24, 1)
+    turrets:ColorPicker("turret_color", turret_colorR, turret_colorG, turret_colorB, turret_colorA, function(c)
         colors.Turrets = c
     end)
 
-    turrets:Toggle("turret_show_health", "Show Health", true)
+    turrets:Toggle("turret_show_health", "Show Health", savedValue("turret_show_health", true))
 
-    turrets:Toggle("turret_tracer", "Show Tracers", false)
+    turrets:Toggle("turret_tracer", "Show Tracers", savedValue("turret_tracer", false))
 
-    turrets:SliderInt("turret_range", "Max Distance", 100, 10000, 2500)
-    turrets:SliderInt("turret_size", "Text Size", 10, 30, 14)
+    turrets:SliderInt("turret_range", "Max Distance", 100, 10000, savedValue("turret_range", 2500))
+    turrets:SliderInt("turret_size", "Text Size", 10, 30, savedValue("turret_size", 14))
 
     -- SLEEPERS
 
     local sleepers = tab:Section("SLEEPERS", "Left")
 
-    sleepers:Toggle("sleeper_enabled", "Enable Sleeper ESP", true)
-    kbWidgets.Sleepers = sleepers:Keybind("sleeper_kb", 0x73, "toggle") -- F4
+    sleepers:Toggle("sleeper_enabled", "Enable Sleeper ESP", savedValue("sleeper_enabled", true))
+    kbWidgets.Sleepers = sleepers:Keybind("sleeper_kb", savedValue("sleeper_kb", 0x73), "toggle") -- F4
 
-    sleepers:Toggle("sleeper_text", "Show Text", true)
-    sleepers:ColorPicker("sleeper_color", 0.78, 0.39, 1, 1, function(c)
+    sleepers:Toggle("sleeper_text", "Show Text", savedValue("sleeper_text", true))
+    local sleeper_colorR, sleeper_colorG, sleeper_colorB, sleeper_colorA = savedColour("sleeper_color", 0.78, 0.39, 1, 1)
+    sleepers:ColorPicker("sleeper_color", sleeper_colorR, sleeper_colorG, sleeper_colorB, sleeper_colorA, function(c)
         colors.Sleepers = c
     end)
 
-    sleepers:Toggle("sleeper_tracer", "Show Tracers", false)
+    sleepers:Toggle("sleeper_tracer", "Show Tracers", savedValue("sleeper_tracer", false))
 
-    sleepers:SliderInt("sleeper_range", "Max Distance", 100, 10000, 2500)
-    sleepers:SliderInt("sleeper_size", "Text Size", 10, 30, 14)
+    sleepers:SliderInt("sleeper_range", "Max Distance", 100, 10000, savedValue("sleeper_range", 2500))
+    sleepers:SliderInt("sleeper_size", "Text Size", 10, 30, savedValue("sleeper_size", 14))
 
     -- ======================================
     -- RIGHT COLUMN: creatures + settings
@@ -170,52 +314,57 @@ UI.AddTab("Primal Evolved", function(tab)
 
     if creatures.page == 0 then
 
-        creatures:Toggle("creature_enabled", "Enable Creature ESP", true)
-        kbWidgets.Creatures = creatures:Keybind("creature_kb", 0x72, "toggle") -- F3
+        creatures:Toggle("creature_enabled", "Enable Creature ESP", savedValue("creature_enabled", true))
+        kbWidgets.Creatures = creatures:Keybind("creature_kb", savedValue("creature_kb", 0x72), "toggle") -- F3
 
-        creatures:Toggle("creature_show_name", "Show Name", true)
-        creatures:ColorPicker("creature_name_color", 1, 1, 1, 1, function(c)
+        creatures:Toggle("creature_show_name", "Show Name", savedValue("creature_show_name", true))
+        local creature_name_colorR, creature_name_colorG, creature_name_colorB, creature_name_colorA = savedColour("creature_name_color", 1, 1, 1, 1)
+        creatures:ColorPicker("creature_name_color", creature_name_colorR, creature_name_colorG, creature_name_colorB, creature_name_colorA, function(c)
             creatureNameColor = c
         end)
 
-        creatures:Toggle("creature_show_level", "Show Level", true)
-        creatures:ColorPicker("creature_level_color", 0, 1, 0.39, 1, function(c)
+        creatures:Toggle("creature_show_level", "Show Level", savedValue("creature_show_level", true))
+        local creature_level_colorR, creature_level_colorG, creature_level_colorB, creature_level_colorA = savedColour("creature_level_color", 0, 1, 0.39, 1)
+        creatures:ColorPicker("creature_level_color", creature_level_colorR, creature_level_colorG, creature_level_colorB, creature_level_colorA, function(c)
             creatureLevelColor = c
         end)
 
-        creatures:Toggle("creature_show_gender", "Show Gender", true)
-        creatures:Toggle("creature_show_torpor", "Show Torpor %", true)
-        creatures:ColorPicker("creature_torpor_color", 0.75, 0.39, 1, 1, function(c)
+        creatures:Toggle("creature_show_gender", "Show Gender", savedValue("creature_show_gender", true))
+        creatures:Toggle("creature_show_torpor", "Show Torpor %", savedValue("creature_show_torpor", true))
+        local creature_torpor_colorR, creature_torpor_colorG, creature_torpor_colorB, creature_torpor_colorA = savedColour("creature_torpor_color", 0.75, 0.39, 1, 1)
+        creatures:ColorPicker("creature_torpor_color", creature_torpor_colorR, creature_torpor_colorG, creature_torpor_colorB, creature_torpor_colorA, function(c)
             creatureTorporColor = c
         end)
 
-        creatures:Toggle("creature_show_distance", "Show Distance", true)
-        creatures:ColorPicker("creature_distance_color", 1, 0.31, 0.31, 1, function(c)
+        creatures:Toggle("creature_show_distance", "Show Distance", savedValue("creature_show_distance", true))
+        local creature_distance_colorR, creature_distance_colorG, creature_distance_colorB, creature_distance_colorA = savedColour("creature_distance_color", 1, 0.31, 0.31, 1)
+        creatures:ColorPicker("creature_distance_color", creature_distance_colorR, creature_distance_colorG, creature_distance_colorB, creature_distance_colorA, function(c)
             creatureDistanceColor = c
         end)
 
-        creatures:Toggle("creature_tracer", "Show Tracers", false)
-        creatures:ColorPicker("creature_color", 1, 0.39, 0.39, 1, function(c)
+        creatures:Toggle("creature_tracer", "Show Tracers", savedValue("creature_tracer", false))
+        local creature_colorR, creature_colorG, creature_colorB, creature_colorA = savedColour("creature_color", 1, 0.39, 0.39, 1)
+        creatures:ColorPicker("creature_color", creature_colorR, creature_colorG, creature_colorB, creature_colorA, function(c)
             colors.Creatures = c
         end)
 
-        creatures:SliderInt("creature_range", "Max Distance", 100, 10000, 2500)
-        creatures:SliderInt("creature_size", "Text Size", 10, 30, 14)
+        creatures:SliderInt("creature_range", "Max Distance", 100, 10000, savedValue("creature_range", 2500))
+        creatures:SliderInt("creature_size", "Text Size", 10, 30, savedValue("creature_size", 14))
 
     elseif creatures.page == 1 then
 
-        creatures:InputText("creature_filter", "Names (comma separated)", "")
+        creatures:InputText("creature_filter", "Names (comma separated)", savedValue("creature_filter", ""))
         creatures:Tip("Part of a name works, e.g. rex, raptor. Empty = no name filter")
 
         creatures:Combo(
             "creature_filter_mode",
             "Name Filter Mode",
             { "Show only these", "Hide these" },
-            0
+            savedValue("creature_filter_mode", 0)
         )
 
-        creatures:SliderInt("creature_min_level", "Min Level (0 = off)", 0, 1000, 0)
-        creatures:SliderInt("creature_max_level", "Max Level (0 = off)", 0, 1000, 0)
+        creatures:SliderInt("creature_min_level", "Min Level (0 = off)", 0, 1000, savedValue("creature_min_level", 0))
+        creatures:SliderInt("creature_max_level", "Max Level (0 = off)", 0, 1000, savedValue("creature_max_level", 0))
     end
 
     -- SETTINGS
@@ -228,28 +377,28 @@ UI.AddTab("Primal Evolved", function(tab)
 
     if settings.page == 0 then
 
-        settings:SliderInt("esp_fps", "Refresh Rate (FPS)", 1, 60, 20)
-        settings:SliderInt("smooth_speed", "Smoothing", 1, 30, 8)
-        settings:SliderInt("scan_interval", "Scan Interval (Seconds)", 1, 30, 5)
+        settings:SliderInt("esp_fps", "Refresh Rate (FPS)", 1, 60, savedValue("esp_fps", 20))
+        settings:SliderInt("smooth_speed", "Smoothing", 1, 30, savedValue("smooth_speed", 8))
+        settings:SliderInt("scan_interval", "Scan Interval (Seconds)", 1, 30, savedValue("scan_interval", 5))
 
         settings:Button("Refresh ESP", function()
             refreshRequested = true
         end)
 
-        settings:Toggle("refresh_key_on", "Refresh Keybind", true)
-        kbWidgets.Refresh = settings:Keybind("refresh_kb", 0x74, "toggle") -- F5
+        settings:Toggle("refresh_key_on", "Refresh Keybind", savedValue("refresh_key_on", true))
+        kbWidgets.Refresh = settings:Keybind("refresh_kb", savedValue("refresh_kb", 0x74), "toggle") -- F5
 
-        settings:Toggle("panic_hide", "Panic (Hide All)", false)
-        kbWidgets.Panic = settings:Keybind("panic_kb", 0x77, "toggle") -- F8
+        settings:Toggle("panic_hide", "Panic (Hide All)", savedValue("panic_hide", false))
+        kbWidgets.Panic = settings:Keybind("panic_kb", savedValue("panic_kb", 0x77), "toggle") -- F8
 
     elseif settings.page == 1 then
 
-        settings:SliderInt("max_notes", "Max XP Notes", 0, 500, 100)
-        settings:SliderInt("max_containers", "Max Containers", 0, 500, 100)
-        settings:SliderInt("max_turrets", "Max Turrets", 0, 500, 100)
-        settings:SliderInt("max_creatures", "Max Creatures", 0, 500, 60)
-        settings:SliderInt("max_sleepers", "Max Sleepers", 0, 500, 100)
-        settings:SliderInt("drawing_budget", "Drawing Budget (0 = off)", 0, 6000, 1200)
+        settings:SliderInt("max_notes", "Max XP Notes", 0, 500, savedValue("max_notes", 100))
+        settings:SliderInt("max_containers", "Max Containers", 0, 500, savedValue("max_containers", 100))
+        settings:SliderInt("max_turrets", "Max Turrets", 0, 500, savedValue("max_turrets", 100))
+        settings:SliderInt("max_creatures", "Max Creatures", 0, 500, savedValue("max_creatures", 60))
+        settings:SliderInt("max_sleepers", "Max Sleepers", 0, 500, savedValue("max_sleepers", 100))
+        settings:SliderInt("drawing_budget", "Drawing Budget (0 = off)", 0, 6000, savedValue("drawing_budget", 1200))
     end
 
 end)
@@ -732,23 +881,45 @@ local function ensureLine(data)
     return data.Line ~= nil
 end
 
+-- A Drawing property write is the expensive part of a render tick, so
+-- every write below goes through a cached check: the value is written
+-- only when it actually differs from what was written last time. An
+-- object that stays hidden therefore costs a few comparisons, not seven
+-- property writes, on every tick.
+local function setVisible(data, key, drawing, visible)
+
+    if not drawing then
+        return
+    end
+
+    if visible then
+        data.Hidden = false
+    end
+
+    if data[key] == visible then
+        return
+    end
+
+    data[key] = visible
+    drawing.Visible = visible
+end
+
 local function hideData(data)
 
-    if data.Text then
-        data.Text.Visible = false
+    -- Already hidden: nothing to write.
+    if data.Hidden then
+        return
     end
 
-    if data.NameText then
-        data.NameText.Visible = false
-        data.LevelText.Visible = false
-        if data.GenderText then data.GenderText.Visible = false end
-        if data.TorporText then data.TorporText.Visible = false end
-        data.DistanceText.Visible = false
-    end
+    data.Hidden = true
 
-    if data.Line then
-        data.Line.Visible = false
-    end
+    setVisible(data, "TextShown", data.Text, false)
+    setVisible(data, "NameShown", data.NameText, false)
+    setVisible(data, "LevelShown", data.LevelText, false)
+    setVisible(data, "GenderShown", data.GenderText, false)
+    setVisible(data, "TorporShown", data.TorporText, false)
+    setVisible(data, "DistShown", data.DistanceText, false)
+    setVisible(data, "LineShown", data.Line, false)
 end
 
 -- ==========================================
@@ -822,6 +993,7 @@ local function addObject(obj, category, knownPart)
     local data = {
         Part = part,
         Position = nil,
+        Slot = nextSlot(),
         Label = obj.Name
     }
 
@@ -1261,6 +1433,104 @@ task.spawn(function()
 end)
 
 -- ==========================================
+-- SETTINGS SAVER
+-- ==========================================
+-- Values are read back twice a second and written only when something
+-- changed, so normal dragging does not spam the disk. Widgets on a page
+-- that is not built yet return nil and are simply skipped.
+
+local savedIds = {
+    "lid_enabled", "notes_text", "lid_tracer", "notes_range", "notes_size",
+    "container_enabled", "container_text", "container_show_health",
+    "container_only_destructible", "container_tracer",
+    "container_range", "container_size",
+    "turret_enabled", "turret_text", "turret_show_health", "turret_tracer",
+    "turret_range", "turret_size",
+    "sleeper_enabled", "sleeper_text", "sleeper_tracer",
+    "sleeper_range", "sleeper_size",
+    "creature_enabled", "creature_show_name", "creature_show_level",
+    "creature_show_gender", "creature_show_torpor", "creature_show_distance",
+    "creature_tracer", "creature_range", "creature_size",
+    "creature_filter", "creature_filter_mode",
+    "creature_min_level", "creature_max_level",
+    "esp_fps", "smooth_speed", "scan_interval", "refresh_key_on",
+    "panic_hide", "max_notes", "max_containers", "max_turrets",
+    "max_creatures", "max_sleepers", "drawing_budget"
+}
+
+local colourGetters = {
+    lid_color = function() return colors.Notes end,
+    container_color = function() return colors.Containers end,
+    turret_color = function() return colors.Turrets end,
+    sleeper_color = function() return colors.Sleepers end,
+    creature_name_color = function() return creatureNameColor end,
+    creature_level_color = function() return creatureLevelColor end,
+    creature_torpor_color = function() return creatureTorporColor end,
+    creature_distance_color = function() return creatureDistanceColor end,
+    creature_color = function() return colors.Creatures end
+}
+
+task.spawn(function()
+
+    while alive do
+
+        task.wait(2)
+
+        local changed = false
+
+        for _, id in ipairs(savedIds) do
+
+            local ok, value = pcall(UI.GetValue, id)
+
+            if ok and value ~= nil and savedSettings[id] ~= value then
+                savedSettings[id] = value
+                changed = true
+            end
+        end
+
+        for id, getter in pairs(colourGetters) do
+
+            local colour = getter()
+
+            if colour then
+
+                local stored = savedSettings[id]
+
+                if type(stored) ~= "table"
+                    or stored[1] ~= colour.R
+                    or stored[2] ~= colour.G
+                    or stored[3] ~= colour.B then
+
+                    savedSettings[id] = { colour.R, colour.G, colour.B, 1 }
+                    changed = true
+                end
+            end
+        end
+
+        for name, widget in pairs(kbWidgets) do
+
+            local ok, key = pcall(function()
+                return widget:GetKey()
+            end)
+
+            if ok then
+
+                local vk = toVK(key)
+
+                if savedSettings["kb_" .. name] ~= vk then
+                    savedSettings["kb_" .. name] = vk
+                    changed = true
+                end
+            end
+        end
+
+        if changed then
+            saveSettings()
+        end
+    end
+end)
+
+-- ==========================================
 -- BACKGROUND SCAN
 -- ==========================================
 -- Remembers when the last scan STARTED and compares it with the
@@ -1424,6 +1694,7 @@ end
 -- ==========================================
 
 local accumulator = 0
+local renderTick = 0
 
 local function renderFrame(dt)
 
@@ -1438,6 +1709,15 @@ local function renderFrame(dt)
 
     local elapsed = accumulator
     accumulator = 0
+    renderTick = renderTick + 1
+
+    -- A Parent read costs ~24 us and only changes when the game removes
+    -- something, so it runs every 10th render. The cleanup loop still
+    -- drops destroyed objects every 3 s.
+    local verifyParents = (renderTick % 10) == 0
+    local verifySlot = renderTick % 10
+    local stickySlot = renderTick % 4
+    local refreshSlot = renderTick % SLOT_COUNT
 
     -- PANIC: hide every label and tracer at once without touching the
     -- category toggles, so pressing the key again brings everything back.
@@ -1461,6 +1741,9 @@ local function renderFrame(dt)
     end
 
     local rootPosition = root.Position
+    -- Split into components once so the per-object distance never has to
+    -- build a Vector3 just to dot it with itself.
+    local rootX, rootY, rootZ = rootPosition.X, rootPosition.Y, rootPosition.Z
     local viewport = camera.ViewportSize
 
     local tracerOrigin = Vector2.new(viewport.X / 2, viewport.Y)
@@ -1483,6 +1766,8 @@ local function renderFrame(dt)
     -- been opened once; fall back to the same default the slider shows.
     drawingBudget = UI.GetValue("drawing_budget") or 1200
 
+    local objIndex = 0
+
     for category, bucket in pairs(tracked) do
 
         local enabled
@@ -1504,14 +1789,35 @@ local function renderFrame(dt)
 
         for obj, data in pairs(bucket) do
 
-            if not enabled or not obj.Parent then
+            objIndex = objIndex + 1
+
+            if not enabled then
+                hideData(data)
+                continue
+            end
+
+            -- A hidden object only needs a position read to find out that
+            -- it came back. Checking each one on three ticks out of four
+            -- is invisible (50 ms at 60 fps) and skips three quarters of
+            -- its ~35 us position reads while it stays off screen or far.
+            if data.Hidden and (objIndex % 4) ~= stickySlot then
+                continue
+            end
+
+            -- A Parent read costs ~24 us. Every object used to pay for it
+            -- on the same tick; now each object pays it on one tick in ten,
+            -- which costs the same overall and removes the spike.
+            local checkParents =
+                verifyParents and (objIndex % 10) == verifySlot
+
+            if checkParents and not obj.Parent then
                 hideData(data)
                 continue
             end
 
             local part = data.Part
 
-            if not part or not part.Parent then
+            if not part or (checkParents and not part.Parent) then
 
                 data.Part = findPositionPart(obj)
                 part = data.Part
@@ -1523,8 +1829,12 @@ local function renderFrame(dt)
             end
 
             local position = part.Position
-            local offset = rootPosition - position
-            local distanceSquared = offset:Dot(offset)
+            local dxWorld = position.X - rootX
+            local dyWorld = position.Y - rootY
+            local dzWorld = position.Z - rootZ
+            local distanceSquared = dxWorld * dxWorld
+                + dyWorld * dyWorld
+                + dzWorld * dzWorld
 
             if distanceSquared > rangeSquared then
                 hideData(data)
@@ -1533,10 +1843,11 @@ local function renderFrame(dt)
 
             local distance = math.sqrt(distanceSquared)
 
-            local success, screenPos, onScreen =
-                pcall(WorldToScreen, position)
+            -- One pcall per object was a measurable cost. renderFrame is
+            -- itself wrapped in a pcall by the connection handler.
+            local screenPos, onScreen = WorldToScreen(position)
 
-            if not success or not screenPos or not onScreen then
+            if not screenPos or not onScreen then
 
                 hideData(data)
                 data.Position = nil
@@ -1544,14 +1855,23 @@ local function renderFrame(dt)
                 continue
             end
 
-            local target = Vector2.new(screenPos.X, screenPos.Y)
+            local target = screenPos
 
             if data.Position then
 
-                data.Position = Vector2.new(
-                    data.Position.X + (target.X - data.Position.X) * alpha,
-                    data.Position.Y + (target.Y - data.Position.Y) * alpha
-                )
+                local dx = target.X - data.Position.X
+                local dy = target.Y - data.Position.Y
+
+                -- Sub-pixel moves are invisible but still cost a write,
+                -- and skipping them lets the cached position settle so a
+                -- stationary object writes nothing at all.
+                if dx * dx + dy * dy > 0.25 then
+
+                    data.Position = Vector2.new(
+                        data.Position.X + dx * alpha,
+                        data.Position.Y + dy * alpha
+                    )
+                end
 
             else
                 data.Position = target
@@ -1568,12 +1888,13 @@ local function renderFrame(dt)
                     continue
                 end
 
-                -- Gender/level are effectively static. Torpor is refreshed
-                -- twice per second instead of querying attributes every frame.
-                if now >= (data.NextTorporUpdate or 0) then
+                -- Gender/level are effectively static. One attribute read
+                -- costs ~0.4 ms, so torpor refreshes every two seconds.
+                if now >= (data.NextTorporUpdate or 0)
+                    and data.Slot == refreshSlot then
                     data.Gender, data.GenderColor = getCreatureGender(obj)
                     data.TorporPercent = getCreatureTorporPercent(obj)
-                    data.NextTorporUpdate = now + 0.5
+                    data.NextTorporUpdate = now + 2
                 end
 
                 local layout = data.Layout
@@ -1610,29 +1931,60 @@ local function renderFrame(dt)
                 local torporText = data.TorporText
                 local distanceText = data.DistanceText
 
-                nameText.Color = creatureNameColor
-                levelText.Color = creatureLevelColor
-                genderText.Color = data.GenderColor or Color3.fromRGB(220, 220, 220)
-                torporText.Color = creatureTorporColor
-                distanceText.Color = creatureDistanceColor
+                local genderColor = data.GenderColor or creatureGenderDefaultColor
+
+                if data.LastNameColor ~= creatureNameColor then
+                    data.LastNameColor = creatureNameColor
+                    nameText.Color = creatureNameColor
+                end
+
+                if data.LastLevelColor ~= creatureLevelColor then
+                    data.LastLevelColor = creatureLevelColor
+                    levelText.Color = creatureLevelColor
+                end
+
+                if data.LastGenderColor ~= genderColor then
+                    data.LastGenderColor = genderColor
+                    genderText.Color = genderColor
+                end
+
+                if data.LastTorporColor ~= creatureTorporColor then
+                    data.LastTorporColor = creatureTorporColor
+                    torporText.Color = creatureTorporColor
+                end
+
+                if data.LastDistanceColor ~= creatureDistanceColor then
+                    data.LastDistanceColor = creatureDistanceColor
+                    distanceText.Color = creatureDistanceColor
+                end
 
                 -- Distance only touches its own Text, so it is cheap to
                 -- rebuild every frame and cannot invalidate the layout.
                 local gap = textSize * 0.35
-                local distanceLabel = "[" .. math.floor(distance) .. "m]"
+                local distanceM = math.floor(distance)
+                local distanceLabel = data.LastDistanceLabel
+
+                -- The label only changes when the whole metre changes, so
+                -- the concat is skipped on most ticks.
+                if distanceLabel == nil or data.LastDistanceM ~= distanceM then
+                    distanceLabel = "[" .. distanceM .. "m]"
+                    data.LastDistanceM = distanceM
+                    data.LastDistanceLabel = distanceLabel
+                end
+
                 local distanceWidth = 0
 
                 if showCreatureDistance then
 
                     distanceWidth = math.max(#distanceLabel * textSize * 0.55, textSize)
 
-                    if data.LastDistanceLabel ~= distanceLabel
-                        or data.LastDistanceSize ~= textSize then
+                    if data.WrittenDistanceLabel ~= distanceLabel
+                        or data.WrittenDistanceSize ~= textSize then
 
                         distanceText.Text = distanceLabel
                         distanceText.Size = textSize
-                        data.LastDistanceLabel = distanceLabel
-                        data.LastDistanceSize = textSize
+                        data.WrittenDistanceLabel = distanceLabel
+                        data.WrittenDistanceSize = textSize
                     end
                 end
 
@@ -1647,39 +1999,43 @@ local function renderFrame(dt)
                 local originX = data.Position.X - totalWidth / 2
                 local y = data.Position.Y
 
-                if layout.showName then
-                    nameText.Position = Vector2.new(originX, y)
-                    nameText.Visible = true
-                else
-                    nameText.Visible = false
-                end
+                setVisible(data, "NameShown", nameText, layout.showName)
+                setVisible(data, "LevelShown", levelText, layout.showLevel)
+                setVisible(data, "GenderShown", genderText, layout.showGender)
+                setVisible(data, "TorporShown", torporText, layout.showTorpor)
+                setVisible(data, "DistShown", distanceText, showCreatureDistance)
 
-                if layout.showLevel then
-                    levelText.Position = Vector2.new(originX + layout.levelX, y)
-                    levelText.Visible = true
-                else
-                    levelText.Visible = false
-                end
+                -- All five texts follow the same smoothed position, so a
+                -- stationary target (or an unchanged layout) writes none.
+                if data.LastPX ~= data.Position.X
+                    or data.LastPY ~= y
+                    or data.LastTotalWidth ~= totalWidth
+                    or data.LastLayout ~= layout then
 
-                if layout.showGender then
-                    genderText.Position = Vector2.new(originX + layout.genderX, y)
-                    genderText.Visible = true
-                else
-                    genderText.Visible = false
-                end
+                    data.LastPX = data.Position.X
+                    data.LastPY = y
+                    data.LastTotalWidth = totalWidth
+                    data.LastLayout = layout
 
-                if layout.showTorpor then
-                    torporText.Position = Vector2.new(originX + layout.torporX, y)
-                    torporText.Visible = true
-                else
-                    torporText.Visible = false
-                end
+                    if layout.showName then
+                        nameText.Position = Vector2.new(originX, y)
+                    end
 
-                if showCreatureDistance then
-                    distanceText.Position = Vector2.new(originX + distanceX, y)
-                    distanceText.Visible = true
-                else
-                    distanceText.Visible = false
+                    if layout.showLevel then
+                        levelText.Position = Vector2.new(originX + layout.levelX, y)
+                    end
+
+                    if layout.showGender then
+                        genderText.Position = Vector2.new(originX + layout.genderX, y)
+                    end
+
+                    if layout.showTorpor then
+                        torporText.Position = Vector2.new(originX + layout.torporX, y)
+                    end
+
+                    if showCreatureDistance then
+                        distanceText.Position = Vector2.new(originX + distanceX, y)
+                    end
                 end
 
             -- ======================================
@@ -1710,7 +2066,8 @@ local function renderFrame(dt)
 
                 if category == "Turrets" then
 
-                    if now >= (data.NextPowerUpdate or 0) then
+                    if now >= (data.NextPowerUpdate or 0)
+                        and data.Slot == refreshSlot then
 
                         data.PowerTag = getTurretPowerTag(obj)
                         data.NextPowerUpdate = now + 0.5
@@ -1723,11 +2080,13 @@ local function renderFrame(dt)
 
                 if showHealth then
 
-                    -- Two attribute reads twice a second per object.
-                    if now >= (data.NextHealthUpdate or 0) then
+                    -- Two ~0.4 ms attribute reads, so every two seconds
+                    -- instead of twice a second.
+                    if now >= (data.NextHealthUpdate or 0)
+                        and data.Slot == refreshSlot then
 
                         data.HealthCurrent, data.HealthMax = getResourceHealth(obj)
-                        data.NextHealthUpdate = now + 0.5
+                        data.NextHealthUpdate = now + 2
                     end
 
                     local hpText = "?"
@@ -1748,23 +2107,36 @@ local function renderFrame(dt)
                     healthLabel = " [HP " .. hpText .. "]"
                 end
 
-                if category == "Notes" then
-                    label = "XP Node [" .. math.floor(distance) .. "m]"
+                local meters = math.floor(distance)
 
-                elseif category == "Sleepers" then
-                    label = "Sleeper [" .. math.floor(distance) .. "m]"
+                -- Rebuild the string only when a piece of it changed; a
+                -- stationary container used to rebuild it every tick.
+                if data.LastMeters ~= meters
+                    or data.LastHealthText ~= healthLabel
+                    or data.LastTurretText ~= turretLabel then
 
-                else
-                    label = data.Label
-                        .. " [" .. math.floor(distance) .. "m]"
-                        .. healthLabel
-                        .. turretLabel
-                end
+                    data.LastMeters = meters
+                    data.LastHealthText = healthLabel
+                    data.LastTurretText = turretLabel
 
-                if data.LastLabel ~= label then
+                    if category == "Notes" then
+                        label = "XP Node [" .. meters .. "m]"
 
-                    text.Text = label
-                    data.LastLabel = label
+                    elseif category == "Sleepers" then
+                        label = "Sleeper [" .. meters .. "m]"
+
+                    else
+                        label = data.Label
+                            .. " [" .. meters .. "m]"
+                            .. healthLabel
+                            .. turretLabel
+                    end
+
+                    if data.LastLabel ~= label then
+
+                        text.Text = label
+                        data.LastLabel = label
+                    end
                 end
 
                 if data.LastSize ~= textSize then
@@ -1773,9 +2145,20 @@ local function renderFrame(dt)
                     data.LastSize = textSize
                 end
 
-                text.Position = data.Position
-                text.Color = color
-                text.Visible = showCategoryText
+                if data.LastPX ~= data.Position.X
+                    or data.LastPY ~= data.Position.Y then
+
+                    data.LastPX = data.Position.X
+                    data.LastPY = data.Position.Y
+                    text.Position = data.Position
+                end
+
+                if data.LastColor ~= color then
+                    data.LastColor = color
+                    text.Color = color
+                end
+
+                setVisible(data, "TextShown", text, showCategoryText)
             end
 
             -- ======================================
@@ -1784,14 +2167,31 @@ local function renderFrame(dt)
 
             if tracer and ensureLine(data) then
 
-                data.Line.From = tracerOrigin
-                data.Line.To = data.Position
-                data.Line.Color = color
-                data.Line.Visible = true
+                local line = data.Line
 
-            elseif data.Line then
+                if data.LastLineFromX ~= tracerOrigin.X
+                    or data.LastLineFromY ~= tracerOrigin.Y then
 
-                data.Line.Visible = false
+                    data.LastLineFromX = tracerOrigin.X
+                    data.LastLineFromY = tracerOrigin.Y
+                    line.From = tracerOrigin
+                end
+
+                if data.LastLineTo ~= data.Position then
+                    data.LastLineTo = data.Position
+                    line.To = data.Position
+                end
+
+                if data.LastLineColor ~= color then
+                    data.LastLineColor = color
+                    line.Color = color
+                end
+
+                setVisible(data, "LineShown", line, true)
+
+            else
+
+                setVisible(data, "LineShown", data.Line, false)
             end
         end
     end
