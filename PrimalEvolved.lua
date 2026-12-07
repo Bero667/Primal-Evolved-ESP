@@ -18,7 +18,6 @@ if type(_G) == "table" and _G.PrimalESP_Cleanup then
 end
 
 local alive = true
-local connections = {}
 
 local SCAN_BATCH_SIZE = 150
 local PRUNE_MARGIN = 1.2 -- drop tracked objects beyond range * this
@@ -26,6 +25,7 @@ local PRUNE_MARGIN = 1.2 -- drop tracked objects beyond range * this
 local MAX_TRACKED = {
     Notes = 100,
     Containers = 100,
+    Turrets = 100,
     Creatures = 60,
     Sleepers = 100
 }
@@ -33,6 +33,7 @@ local MAX_TRACKED = {
 local tracked = {
     Notes = {},
     Containers = {},
+    Turrets = {},
     Creatures = {},
     Sleepers = {}
 }
@@ -40,6 +41,7 @@ local tracked = {
 local trackedCount = {
     Notes = 0,
     Containers = 0,
+    Turrets = 0,
     Creatures = 0,
     Sleepers = 0
 }
@@ -51,6 +53,7 @@ local trackedCount = {
 local colors = {
     Notes = Color3.fromRGB(255, 255, 255),
     Containers = Color3.fromRGB(0, 255, 150),
+    Turrets = Color3.fromRGB(255, 170, 60),
     Creatures = Color3.fromRGB(255, 100, 100),
     Sleepers = Color3.fromRGB(200, 100, 255)
 }
@@ -106,10 +109,32 @@ UI.AddTab("Primal Evolved", function(tab)
         colors.Containers = c
     end)
 
+    containers:Toggle("container_show_health", "Show Health", true)
+    containers:Toggle("container_only_destructible", "Hide Non-Destructible", true)
+
     containers:Toggle("container_tracer", "Show Tracers", false)
 
     containers:SliderInt("container_range", "Max Distance", 100, 10000, 2500)
     containers:SliderInt("container_size", "Text Size", 10, 30, 14)
+
+    -- TURRETS
+
+    local turrets = tab:Section("TURRETS", "Left")
+
+    turrets:Toggle("turret_enabled", "Enable Turret ESP", true)
+    kbWidgets.Turrets = turrets:Keybind("turret_kb", 0x75, "toggle") -- F6
+
+    turrets:Toggle("turret_text", "Show Text", true)
+    turrets:ColorPicker("turret_color", 1, 0.67, 0.24, 1, function(c)
+        colors.Turrets = c
+    end)
+
+    turrets:Toggle("turret_show_health", "Show Health", true)
+
+    turrets:Toggle("turret_tracer", "Show Tracers", false)
+
+    turrets:SliderInt("turret_range", "Max Distance", 100, 10000, 2500)
+    turrets:SliderInt("turret_size", "Text Size", 10, 30, 14)
 
     -- SLEEPERS
 
@@ -214,12 +239,17 @@ UI.AddTab("Primal Evolved", function(tab)
         settings:Toggle("refresh_key_on", "Refresh Keybind", true)
         kbWidgets.Refresh = settings:Keybind("refresh_kb", 0x74, "toggle") -- F5
 
+        settings:Toggle("panic_hide", "Panic (Hide All)", false)
+        kbWidgets.Panic = settings:Keybind("panic_kb", 0x77, "toggle") -- F8
+
     elseif settings.page == 1 then
 
         settings:SliderInt("max_notes", "Max XP Notes", 0, 500, 100)
         settings:SliderInt("max_containers", "Max Containers", 0, 500, 100)
+        settings:SliderInt("max_turrets", "Max Turrets", 0, 500, 100)
         settings:SliderInt("max_creatures", "Max Creatures", 0, 500, 60)
         settings:SliderInt("max_sleepers", "Max Sleepers", 0, 500, 100)
+        settings:SliderInt("drawing_budget", "Drawing Budget (0 = off)", 0, 6000, 1200)
     end
 
 end)
@@ -231,26 +261,22 @@ end)
 local enabledKeys = {
     Notes = "lid_enabled",
     Containers = "container_enabled",
+    Turrets = "turret_enabled",
     Creatures = "creature_enabled",
     Sleepers = "sleeper_enabled"
-}
-
-local keybindKeys = {
-    Notes = "lid_kb",
-    Containers = "container_kb",
-    Creatures = "creature_kb",
-    Sleepers = "sleeper_kb"
 }
 
 local textKeys = {
     Notes = "notes_text",
     Containers = "container_text",
+    Turrets = "turret_text",
     Sleepers = "sleeper_text"
 }
 
 local tracerKeys = {
     Notes = "lid_tracer",
     Containers = "container_tracer",
+    Turrets = "turret_tracer",
     Creatures = "creature_tracer",
     Sleepers = "sleeper_tracer"
 }
@@ -258,6 +284,7 @@ local tracerKeys = {
 local rangeKeys = {
     Notes = "notes_range",
     Containers = "container_range",
+    Turrets = "turret_range",
     Creatures = "creature_range",
     Sleepers = "sleeper_range"
 }
@@ -265,6 +292,7 @@ local rangeKeys = {
 local sizeKeys = {
     Notes = "notes_size",
     Containers = "container_size",
+    Turrets = "turret_size",
     Creatures = "creature_size",
     Sleepers = "sleeper_size"
 }
@@ -281,9 +309,80 @@ local function updateTrackLimits()
 
     MAX_TRACKED.Notes = UI.GetValue("max_notes") or 100
     MAX_TRACKED.Containers = UI.GetValue("max_containers") or 100
+    MAX_TRACKED.Turrets = UI.GetValue("max_turrets") or 100
     MAX_TRACKED.Creatures = UI.GetValue("max_creatures") or 60
     MAX_TRACKED.Sleepers = UI.GetValue("max_sleepers") or 100
 
+end
+
+-- ==========================================
+-- CLASS CHECKS
+-- ==========================================
+-- Matcha's IsA() ignores its argument and always returns true, so
+-- every type test goes through ClassName instead.
+
+local extraPartClasses = {
+    UnionOperation = true,
+    Seat = true,
+    VehicleSeat = true,
+    SpawnLocation = true,
+    Skid = true,
+    Platform = true,
+    FlagStand = true
+}
+
+local function isPartObject(obj)
+
+    if not obj then
+        return false
+    end
+
+    local class = obj.ClassName
+
+    if class == nil then
+        return false
+    end
+
+    if extraPartClasses[class] then
+        return true
+    end
+
+    return class:sub(-4) == "Part"
+end
+
+local function isModelObject(obj)
+    return obj ~= nil and obj.ClassName == "Model"
+end
+
+local function isFolderObject(obj)
+    return obj ~= nil and obj.ClassName == "Folder"
+end
+
+local function firstPartChild(obj)
+
+    if not obj then
+        return nil
+    end
+
+    local children = obj:GetChildren()
+
+    for i = 1, #children do
+
+        if isPartObject(children[i]) and children[i].Parent then
+            return children[i]
+        end
+    end
+
+    for i = 1, #children do
+
+        local found = firstPartChild(children[i])
+
+        if found then
+            return found
+        end
+    end
+
+    return nil
 end
 
 -- ==========================================
@@ -296,7 +395,7 @@ local function findPositionPart(obj)
         return nil
     end
 
-    if obj:IsA("BasePart") then
+    if isPartObject(obj) then
         return obj
     end
 
@@ -306,7 +405,7 @@ local function findPositionPart(obj)
 
         local sleeperBox = obj:FindFirstChild("SleeperBox")
 
-        if sleeperBox and sleeperBox:IsA("BasePart") then
+        if isPartObject(sleeperBox) then
             return sleeperBox
         end
 
@@ -316,32 +415,32 @@ local function findPositionPart(obj)
 
             local humanoidRoot = figure:FindFirstChild("HumanoidRootPart")
 
-            if humanoidRoot and humanoidRoot:IsA("BasePart") then
+            if isPartObject(humanoidRoot) then
                 return humanoidRoot
             end
         end
     end
 
-    if not obj:IsA("Model") then
-        return obj:FindFirstChildWhichIsA("BasePart", true)
+    if not isModelObject(obj) then
+        return firstPartChild(obj)
     end
 
     -- CREATURE HITBOX
 
-    if obj.Parent and obj.Parent.Name == "BadWaveCreatures" then
+    if obj.Parent.Name == "BadWaveCreatures" then
 
         local hitbox = obj:FindFirstChild("Hitbox", true)
 
-        if hitbox and hitbox:IsA("BasePart") then
+        if isPartObject(hitbox) then
             return hitbox
         end
     end
 
-    if obj.PrimaryPart and obj.PrimaryPart.Parent then
+    if isPartObject(obj.PrimaryPart) and obj.PrimaryPart.Parent then
         return obj.PrimaryPart
     end
 
-    return obj:FindFirstChildWhichIsA("BasePart", true)
+    return firstPartChild(obj)
 end
 
 local function getCreatureLevel(model)
@@ -385,6 +484,65 @@ local function getCreatureTorporPercent(model)
     end
 
     return math.clamp((current / maximum) * 100, 0, 100)
+end
+
+-- ==========================================
+-- RESOURCE HEALTH (containers, turrets)
+-- ==========================================
+-- Container parts carry their own Health / MaxHealth attributes:
+-- Vault 50000/50000, StorageBox 500/500, HeavyAutoTurret 20000/20000.
+
+local function getResourceHealth(obj)
+
+    local current = tonumber(obj:GetAttribute("Health"))
+
+    if current == nil then
+        return nil, nil
+    end
+
+    local maximum = tonumber(obj:GetAttribute("MaxHealth"))
+
+    if maximum and maximum > 0 then
+        return current, maximum
+    end
+
+    return current, nil
+end
+
+-- ==========================================
+-- TURRET CLASSIFICATION
+-- ==========================================
+-- Turrets are ordinary container parts tagged with a TurretKind
+-- attribute (Heavy, Auto, Rocket, ...). Containers of every kind
+-- report ContainerKind = "storage", so TurretKind is the whole test
+-- and the object name does not matter.
+
+local function isTurretObject(obj)
+    return obj:GetAttribute("TurretKind") ~= nil
+end
+
+-- Same priority the game's own TurretStatus.label uses: enabled
+-- first, then the TurretState key.
+
+local turretStateNames = {
+    nopower = "no power",
+    overlimit = "over limit",
+    obstructed = "obstructed"
+}
+
+local function getTurretPowerTag(obj)
+
+    if obj:GetAttribute("TurretEnabled") == false then
+        return "off"
+    end
+
+    local state = obj:GetAttribute("TurretState")
+
+    if type(state) ~= "string" then
+        return nil
+    end
+
+    return turretStateNames[state] or state
 end
 
 -- ==========================================
@@ -470,7 +628,41 @@ end
 -- DRAWINGS (created lazily, only when first shown)
 -- ==========================================
 
+-- ==========================================
+-- DRAWING BUDGET
+-- ==========================================
+-- Every Text and Line is one Drawing. A single creature row is five
+-- Texts, so a high track limit can create thousands of Drawings and
+-- stall the frame. The budget caps how many may exist at once; objects
+-- past the cap simply stay hidden. 0 disables the cap.
+
+local drawingBudget = 0
+local drawingCount = 0
+
+local function canCreateDrawings(count)
+
+    if drawingBudget <= 0 then
+        return true
+    end
+
+    return drawingCount + count <= drawingBudget
+end
+
+local function releaseDrawing(drawing)
+
+    if not drawing then
+        return
+    end
+
+    drawing:Remove()
+    drawingCount = math.max(0, drawingCount - 1)
+end
+
 local function createText(centered)
+
+    if not canCreateDrawings(1) then
+        return nil
+    end
 
     local drawing = Drawing.new("Text")
 
@@ -479,15 +671,23 @@ local function createText(centered)
     drawing.Size = 14
     drawing.Visible = false
 
+    drawingCount = drawingCount + 1
+
     return drawing
 end
 
 local function createLine()
 
+    if not canCreateDrawings(1) then
+        return nil
+    end
+
     local line = Drawing.new("Line")
 
     line.Thickness = 1
     line.Visible = false
+
+    drawingCount = drawingCount + 1
 
     return line
 end
@@ -497,6 +697,13 @@ local function ensureText(data, category)
     if category == "Creatures" then
 
         if not data.NameText then
+
+            -- The five Texts appear together or not at all, so a failed
+            -- budget check never leaves a half-built row behind.
+            if not canCreateDrawings(5) then
+                return false
+            end
+
             data.NameText = createText(false)
             data.LevelText = createText(false)
             data.GenderText = createText(false)
@@ -505,8 +712,15 @@ local function ensureText(data, category)
         end
 
     elseif not data.Text then
+
         data.Text = createText(true)
+
+        if not data.Text then
+            return false
+        end
     end
+
+    return true
 end
 
 local function ensureLine(data)
@@ -514,6 +728,8 @@ local function ensureLine(data)
     if not data.Line then
         data.Line = createLine()
     end
+
+    return data.Line ~= nil
 end
 
 local function hideData(data)
@@ -533,6 +749,46 @@ local function hideData(data)
     if data.Line then
         data.Line.Visible = false
     end
+end
+
+-- ==========================================
+-- READABLE NAMES
+-- ==========================================
+-- The game masks some names with '#' (e.g. "#######"), so a masked
+-- Title falls back to the object name, which is always readable.
+
+local function isMaskedText(value)
+
+    if type(value) ~= "string" then
+        return false
+    end
+
+    local text = value:match("^%s*(.-)%s*$")
+
+    if text == "" then
+        return false
+    end
+
+    local hashes = 0
+
+    for i = 1, #text do
+        if text:sub(i, i) == "#" then
+            hashes = hashes + 1
+        end
+    end
+
+    return hashes > 0 and (hashes / #text) >= 0.6
+end
+
+local function getReadableName(obj)
+
+    local title = obj:GetAttribute("Title")
+
+    if type(title) == "string" and not isMaskedText(title) then
+        return title
+    end
+
+    return obj.Name
 end
 
 -- ==========================================
@@ -564,11 +820,15 @@ local function addObject(obj, category, knownPart)
     end
 
     local data = {
-        Object = obj,
         Part = part,
         Position = nil,
         Label = obj.Name
     }
+
+    if category == "Containers" or category == "Turrets" then
+        -- Title is the readable name, e.g. "Heavy Auto Turret".
+        data.Label = getReadableName(obj)
+    end
 
     if category == "Creatures" then
         data.Level = getCreatureLevel(obj)
@@ -591,21 +851,15 @@ local function removeObject(obj, category)
 
     hideData(data)
 
-    if data.Text then
-        data.Text:Remove()
-    end
+    releaseDrawing(data.Text)
 
-    if data.NameText then
-        data.NameText:Remove()
-        data.LevelText:Remove()
-        if data.GenderText then data.GenderText:Remove() end
-        if data.TorporText then data.TorporText:Remove() end
-        data.DistanceText:Remove()
-    end
+    releaseDrawing(data.NameText)
+    releaseDrawing(data.LevelText)
+    releaseDrawing(data.GenderText)
+    releaseDrawing(data.TorporText)
+    releaseDrawing(data.DistanceText)
 
-    if data.Line then
-        data.Line:Remove()
-    end
+    releaseDrawing(data.Line)
 
     tracked[category][obj] = nil
     trackedCount[category] = math.max(0, trackedCount[category] - 1)
@@ -649,7 +903,7 @@ local function addNearest(category, candidates)
     end
 end
 
-local function scanTree(folder, category, root, notesOnly)
+local function scanTree(folder, category, root, notesOnly, filterFn)
 
     if not folder or not root or not root.Parent then
         return
@@ -685,7 +939,7 @@ local function scanTree(folder, category, root, notesOnly)
 
             if notesOnly then
 
-                if obj:IsA("BasePart")
+                if isPartObject(obj)
                     and obj.Name == "Lid"
                     and not tracked.Notes[obj] then
 
@@ -704,12 +958,17 @@ local function scanTree(folder, category, root, notesOnly)
 
             else
 
-                if (obj:IsA("Model") or obj:IsA("BasePart"))
-                    and not tracked[category][obj] then
+                if (isModelObject(obj) or isPartObject(obj))
+                    and not tracked[category][obj]
+                    and (not filterFn or filterFn(obj)) then
 
-                    local part = obj:IsA("Model")
-                        and findPositionPart(obj)
-                        or obj
+                    local part
+
+                    if isModelObject(obj) then
+                        part = findPositionPart(obj)
+                    else
+                        part = obj
+                    end
 
                     if part and part.Parent then
 
@@ -723,7 +982,7 @@ local function scanTree(folder, category, root, notesOnly)
                     end
                 end
 
-                if obj:IsA("Folder") then
+                if isFolderObject(obj) then
 
                     for _, child in ipairs(obj:GetChildren()) do
                         stack[#stack + 1] = child
@@ -765,7 +1024,7 @@ local function scanModels(folderName, category, root, namePattern, filterFn)
 
     for _, model in ipairs(folder:GetChildren()) do
 
-        if model:IsA("Model")
+        if isModelObject(model)
             and not tracked[category][model]
             and (not namePattern or model.Name:match(namePattern))
             and (not filterFn or filterFn(model)) then
@@ -817,12 +1076,39 @@ local function scanAll()
             )
         end
 
+        local containerFolder = workspace:FindFirstChild("BadWaveContainers")
+
+        local onlyDestructible = UI.GetValue("container_only_destructible") ~= false
+
         if UI.GetValue("container_enabled") ~= false then
             scanTree(
-                workspace:FindFirstChild("BadWaveContainers"),
+                containerFolder,
                 "Containers",
                 root,
-                false
+                false,
+                function(obj)
+
+                    if isTurretObject(obj) then
+                        return false
+                    end
+
+                    if onlyDestructible and tonumber(obj:GetAttribute("Health")) == nil then
+                        return false
+                    end
+
+                    return true
+                end
+            )
+        end
+
+        if UI.GetValue("turret_enabled") ~= false then
+            -- Turrets live in the same folder as the containers.
+            scanTree(
+                containerFolder,
+                "Turrets",
+                root,
+                false,
+                isTurretObject
             )
         end
 
@@ -918,6 +1204,10 @@ hotkeyActions.Refresh = function()
     if UI.GetValue("refresh_key_on") ~= false then
         refreshRequested = true
     end
+end
+
+hotkeyActions.Panic = function()
+    UI.SetValue("panic_hide", not UI.GetValue("panic_hide"))
 end
 
 task.spawn(function()
@@ -1061,6 +1351,75 @@ task.spawn(function()
 end)
 
 -- ==========================================
+-- CREATURE LABEL LAYOUT
+-- ==========================================
+-- The non-distance pieces are packed into one centred line. Their
+-- strings, widths and offsets only depend on the text, the size and
+-- the visible fields, so they are built once per change and reused
+-- while the target moves. Distance changes constantly and is laid out
+-- separately in the render loop, so it never forces a rebuild here.
+
+local function buildCreatureLayout(
+    data, textSize,
+    showName, showLevel, showGender, showTorpor
+)
+
+    local name = tostring(data.Label or "Creature")
+    local level = "[lvl " .. tostring(data.Level or "?") .. "]"
+    local genderLabel = "[" .. (data.Gender or "?") .. "]"
+    local torporLabel = data.TorporPercent
+        and string.format("[T %.0f%%]", data.TorporPercent)
+        or "[T ?]"
+
+    local gap = textSize * 0.35
+
+    local nameWidth = showName and math.max(#name * textSize * 0.55, textSize) or 0
+    local levelWidth = showLevel and math.max(#level * textSize * 0.55, textSize) or 0
+    local genderWidth = showGender and math.max(#genderLabel * textSize * 0.55, textSize) or 0
+    local torporWidth = showTorpor and math.max(#torporLabel * textSize * 0.55, textSize) or 0
+
+    local visibleCount = 0
+    if showName then visibleCount = visibleCount + 1 end
+    if showLevel then visibleCount = visibleCount + 1 end
+    if showGender then visibleCount = visibleCount + 1 end
+    if showTorpor then visibleCount = visibleCount + 1 end
+
+    local staticWidth = nameWidth + levelWidth + genderWidth + torporWidth
+        + math.max(0, visibleCount - 1) * gap
+
+    -- Offsets from the left edge of the non-distance group.
+    local levelX = showName and nameWidth + gap or 0
+    local genderX = levelX + (showLevel and levelWidth + gap or 0)
+    local torporX = genderX + (showGender and genderWidth + gap or 0)
+
+    data.NameText.Text = name
+    data.NameText.Size = textSize
+    data.LevelText.Text = level
+    data.LevelText.Size = textSize
+    data.GenderText.Text = genderLabel
+    data.GenderText.Size = textSize
+    data.TorporText.Text = torporLabel
+    data.TorporText.Size = textSize
+
+    return {
+        size = textSize,
+        label = data.Label,
+        level = data.Level,
+        gender = data.Gender,
+        torpor = data.TorporPercent,
+        showName = showName,
+        showLevel = showLevel,
+        showGender = showGender,
+        showTorpor = showTorpor,
+        staticWidth = staticWidth,
+        visibleCount = visibleCount,
+        levelX = levelX,
+        genderX = genderX,
+        torporX = torporX
+    }
+end
+
+-- ==========================================
 -- RENDER
 -- ==========================================
 
@@ -1080,6 +1439,19 @@ local function renderFrame(dt)
     local elapsed = accumulator
     accumulator = 0
 
+    -- PANIC: hide every label and tracer at once without touching the
+    -- category toggles, so pressing the key again brings everything back.
+    if UI.GetValue("panic_hide") == true then
+
+        for _, bucket in pairs(tracked) do
+            for _, data in pairs(bucket) do
+                hideData(data)
+            end
+        end
+
+        return
+    end
+
     local camera = workspace.CurrentCamera
     local character = LocalPlayer.Character
     local root = character and character:FindFirstChild("HumanoidRootPart")
@@ -1095,6 +1467,7 @@ local function renderFrame(dt)
 
     local smoothSpeed = UI.GetValue("smooth_speed") or 8
     local alpha = 1 - math.exp(-smoothSpeed * elapsed)
+    local now = os.clock()
 
     -- Read UI controls once per render tick, not once for every tracked creature.
     local creatureEnabled = UI.GetValue("creature_enabled") ~= false
@@ -1104,6 +1477,11 @@ local function renderFrame(dt)
     local showCreatureTorpor = UI.GetValue("creature_show_torpor") ~= false
     local showCreatureDistance = UI.GetValue("creature_show_distance") ~= false
     local creatureTracer = UI.GetValue("creature_tracer") ~= false
+    local showContainerHealth = UI.GetValue("container_show_health") ~= false
+    local showTurretHealth = UI.GetValue("turret_show_health") ~= false
+    -- The Limits page is built on demand, so this reads nil until it has
+    -- been opened once; fall back to the same default the slider shows.
+    drawingBudget = UI.GetValue("drawing_budget") or 1200
 
     for category, bucket in pairs(tracked) do
 
@@ -1121,6 +1499,8 @@ local function renderFrame(dt)
         local rangeSquared = range * range
         local color = colors[category]
         local textSize = getTextSize(category)
+        local showCategoryText = textKeys[category] ~= nil
+            and UI.GetValue(textKeys[category]) ~= false
 
         for obj, data in pairs(bucket) do
 
@@ -1183,7 +1563,46 @@ local function renderFrame(dt)
 
             if category == "Creatures" then
 
-                ensureText(data, category)
+                if not ensureText(data, category) then
+                    hideData(data)
+                    continue
+                end
+
+                -- Gender/level are effectively static. Torpor is refreshed
+                -- twice per second instead of querying attributes every frame.
+                if now >= (data.NextTorporUpdate or 0) then
+                    data.Gender, data.GenderColor = getCreatureGender(obj)
+                    data.TorporPercent = getCreatureTorporPercent(obj)
+                    data.NextTorporUpdate = now + 0.5
+                end
+
+                local layout = data.Layout
+
+                -- Rebuild the strings, widths and offsets only when something
+                -- that affects them changed. Distance is not part of this
+                -- layout, so a moving target only moves the texts.
+                if not layout
+                    or layout.size ~= textSize
+                    or layout.label ~= data.Label
+                    or layout.level ~= data.Level
+                    or layout.gender ~= data.Gender
+                    or layout.torpor ~= data.TorporPercent
+                    or layout.showName ~= showCreatureName
+                    or layout.showLevel ~= showCreatureLevel
+                    or layout.showGender ~= showCreatureGender
+                    or layout.showTorpor ~= showCreatureTorpor then
+
+                    layout = buildCreatureLayout(
+                        data,
+                        textSize,
+                        showCreatureName,
+                        showCreatureLevel,
+                        showCreatureGender,
+                        showCreatureTorpor
+                    )
+
+                    data.Layout = layout
+                end
 
                 local nameText = data.NameText
                 local levelText = data.LevelText
@@ -1191,119 +1610,73 @@ local function renderFrame(dt)
                 local torporText = data.TorporText
                 local distanceText = data.DistanceText
 
-                local name = tostring(data.Label or "Creature")
-                local level = "[lvl " .. tostring(data.Level or "?") .. "]"
-                local gender = data.Gender or "?"
-                local torporLabel = data.TorporPercent
-                    and string.format("[T %.0f%%]", data.TorporPercent)
-                    or "[T ?]"
-                local distanceLabel = "[" .. math.floor(distance) .. "m]"
-
-                -- Gender/level are effectively static. Torpor is refreshed
-                -- twice per second instead of querying attributes every frame.
-                local now = os.clock()
-                if now >= (data.NextTorporUpdate or 0) then
-                    data.Gender, data.GenderColor = getCreatureGender(obj)
-                    data.TorporPercent = getCreatureTorporPercent(obj)
-                    data.NextTorporUpdate = now + 0.5
-                    gender = data.Gender or "?"
-                    torporLabel = data.TorporPercent
-                        and string.format("[T %.0f%%]", data.TorporPercent)
-                        or "[T ?]"
-                end
-
-                if data.LastSize ~= textSize then
-                    nameText.Size = textSize
-                    levelText.Size = textSize
-                    genderText.Size = textSize
-                    torporText.Size = textSize
-                    distanceText.Size = textSize
-                    data.LastSize = textSize
-                end
-
-                if data.LastName ~= name then
-                    nameText.Text = name
-                    data.LastName = name
-                end
-                if data.LastLevel ~= level then
-                    levelText.Text = level
-                    data.LastLevel = level
-                end
-                local genderLabel = "[" .. gender .. "]"
-                if data.LastGender ~= genderLabel then
-                    genderText.Text = genderLabel
-                    data.LastGender = genderLabel
-                end
-                if data.LastTorpor ~= torporLabel then
-                    torporText.Text = torporLabel
-                    data.LastTorpor = torporLabel
-                end
-                if data.LastDistance ~= distanceLabel then
-                    distanceText.Text = distanceLabel
-                    data.LastDistance = distanceLabel
-                end
-
                 nameText.Color = creatureNameColor
                 levelText.Color = creatureLevelColor
                 genderText.Color = data.GenderColor or Color3.fromRGB(220, 220, 220)
                 torporText.Color = creatureTorporColor
                 distanceText.Color = creatureDistanceColor
 
-                -- Position the five text pieces directly. This avoids creating
-                -- temporary tables/functions for every creature on every frame.
+                -- Distance only touches its own Text, so it is cheap to
+                -- rebuild every frame and cannot invalidate the layout.
                 local gap = textSize * 0.35
-                local nameWidth = showCreatureName and math.max(#name * textSize * 0.55, textSize) or 0
-                local levelWidth = showCreatureLevel and math.max(#level * textSize * 0.55, textSize) or 0
-                local genderWidth = showCreatureGender and math.max(#genderLabel * textSize * 0.55, textSize) or 0
-                local torporWidth = showCreatureTorpor and math.max(#torporLabel * textSize * 0.55, textSize) or 0
-                local distanceWidth = showCreatureDistance and math.max(#distanceLabel * textSize * 0.55, textSize) or 0
+                local distanceLabel = "[" .. math.floor(distance) .. "m]"
+                local distanceWidth = 0
 
-                local visibleCount = 0
-                if showCreatureName then visibleCount = visibleCount + 1 end
-                if showCreatureLevel then visibleCount = visibleCount + 1 end
-                if showCreatureGender then visibleCount = visibleCount + 1 end
-                if showCreatureTorpor then visibleCount = visibleCount + 1 end
-                if showCreatureDistance then visibleCount = visibleCount + 1 end
+                if showCreatureDistance then
 
-                local totalWidth = nameWidth + levelWidth + genderWidth + torporWidth + distanceWidth
-                    + math.max(0, visibleCount - 1) * gap
-                local x = data.Position.X - totalWidth / 2
+                    distanceWidth = math.max(#distanceLabel * textSize * 0.55, textSize)
+
+                    if data.LastDistanceLabel ~= distanceLabel
+                        or data.LastDistanceSize ~= textSize then
+
+                        distanceText.Text = distanceLabel
+                        distanceText.Size = textSize
+                        data.LastDistanceLabel = distanceLabel
+                        data.LastDistanceSize = textSize
+                    end
+                end
+
+                local distanceX = layout.staticWidth
+                local totalWidth = layout.staticWidth + distanceWidth
+
+                if showCreatureDistance and layout.visibleCount > 0 then
+                    distanceX = distanceX + gap
+                    totalWidth = totalWidth + gap
+                end
+
+                local originX = data.Position.X - totalWidth / 2
                 local y = data.Position.Y
 
-                if showCreatureName then
-                    nameText.Position = Vector2.new(x, y)
+                if layout.showName then
+                    nameText.Position = Vector2.new(originX, y)
                     nameText.Visible = true
-                    x = x + nameWidth + gap
                 else
                     nameText.Visible = false
                 end
 
-                if showCreatureLevel then
-                    levelText.Position = Vector2.new(x, y)
+                if layout.showLevel then
+                    levelText.Position = Vector2.new(originX + layout.levelX, y)
                     levelText.Visible = true
-                    x = x + levelWidth + gap
                 else
                     levelText.Visible = false
                 end
 
-                if showCreatureGender then
-                    genderText.Position = Vector2.new(x, y)
+                if layout.showGender then
+                    genderText.Position = Vector2.new(originX + layout.genderX, y)
                     genderText.Visible = true
-                    x = x + genderWidth + gap
                 else
                     genderText.Visible = false
                 end
 
-                if showCreatureTorpor then
-                    torporText.Position = Vector2.new(x, y)
+                if layout.showTorpor then
+                    torporText.Position = Vector2.new(originX + layout.torporX, y)
                     torporText.Visible = true
-                    x = x + torporWidth + gap
                 else
                     torporText.Visible = false
                 end
 
                 if showCreatureDistance then
-                    distanceText.Position = Vector2.new(x, y)
+                    distanceText.Position = Vector2.new(originX + distanceX, y)
                     distanceText.Visible = true
                 else
                     distanceText.Visible = false
@@ -1315,10 +1688,65 @@ local function renderFrame(dt)
 
             else
 
-                ensureText(data, category)
+                if not ensureText(data, category) then
+                    hideData(data)
+                    continue
+                end
 
                 local text = data.Text
                 local label
+
+                local showHealth = false
+
+                if category == "Containers" then
+                    showHealth = showContainerHealth
+                elseif category == "Turrets" then
+                    showHealth = showTurretHealth
+                end
+
+                local healthLabel = ""
+
+                local turretLabel = ""
+
+                if category == "Turrets" then
+
+                    if now >= (data.NextPowerUpdate or 0) then
+
+                        data.PowerTag = getTurretPowerTag(obj)
+                        data.NextPowerUpdate = now + 0.5
+                    end
+
+                    if data.PowerTag then
+                        turretLabel = " [" .. data.PowerTag .. "]"
+                    end
+                end
+
+                if showHealth then
+
+                    -- Two attribute reads twice a second per object.
+                    if now >= (data.NextHealthUpdate or 0) then
+
+                        data.HealthCurrent, data.HealthMax = getResourceHealth(obj)
+                        data.NextHealthUpdate = now + 0.5
+                    end
+
+                    local hpText = "?"
+
+                    if data.HealthCurrent and data.HealthMax then
+
+                        hpText = string.format(
+                            "%d/%d",
+                            math.floor(data.HealthCurrent),
+                            math.floor(data.HealthMax)
+                        )
+
+                    elseif data.HealthCurrent then
+
+                        hpText = tostring(math.floor(data.HealthCurrent))
+                    end
+
+                    healthLabel = " [HP " .. hpText .. "]"
+                end
 
                 if category == "Notes" then
                     label = "XP Node [" .. math.floor(distance) .. "m]"
@@ -1327,7 +1755,10 @@ local function renderFrame(dt)
                     label = "Sleeper [" .. math.floor(distance) .. "m]"
 
                 else
-                    label = data.Label .. " [" .. math.floor(distance) .. "m]"
+                    label = data.Label
+                        .. " [" .. math.floor(distance) .. "m]"
+                        .. healthLabel
+                        .. turretLabel
                 end
 
                 if data.LastLabel ~= label then
@@ -1344,16 +1775,14 @@ local function renderFrame(dt)
 
                 text.Position = data.Position
                 text.Color = color
-                text.Visible = UI.GetValue(textKeys[category]) ~= false
+                text.Visible = showCategoryText
             end
 
             -- ======================================
             -- TRACERS
             -- ======================================
 
-            if tracer then
-
-                ensureLine(data)
+            if tracer and ensureLine(data) then
 
                 data.Line.From = tracerOrigin
                 data.Line.To = data.Position
@@ -1386,8 +1815,6 @@ local renderConnection = RunService.RenderStepped:Connect(function(dt)
     end
 end)
 
-connections[#connections + 1] = renderConnection
-
 -- ==========================================
 -- CLEANUP HOOK (used by the next re-run)
 -- ==========================================
@@ -1396,11 +1823,9 @@ local function cleanup()
 
     alive = false
 
-    for _, connection in ipairs(connections) do
-        pcall(function()
-            connection:Disconnect()
-        end)
-    end
+    pcall(function()
+        renderConnection:Disconnect()
+    end)
 
     pcall(clearAll)
 
