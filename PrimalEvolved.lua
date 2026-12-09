@@ -102,25 +102,42 @@ local SETTINGS_FILE = "PrimalEvolved.cfg"
 
 local savedSettings = {}
 
+-- Settings are stored one per line as "id=value" and parsed as text:
+-- Matcha runs loadstring chunks in their own environment and drops their
+-- return values, so a Lua-literal settings file could never be read back.
 do
     local ok, content = pcall(readfile, SETTINGS_FILE)
 
     if ok and type(content) == "string" then
 
-        local loader = loadstring(content, "settings")
+        for line in content:gmatch("[^\r\n]+") do
 
-        if loader then
+            local key, raw = line:match("^([%w_]+)=(.*)$")
 
-            local ok2, parsed = pcall(loader)
+            if key then
 
-            if ok2 and type(parsed) == "table" then
-                savedSettings = parsed
+                if raw == "true" then
+                    savedSettings[key] = true
+                elseif raw == "false" then
+                    savedSettings[key] = false
+                elseif raw:match("^{.*}$") then
+                    local numbers = {}
+                    for number in raw:gmatch("[^,{}]+") do
+                        numbers[#numbers + 1] = tonumber(number)
+                    end
+                    if #numbers >= 3 then
+                        savedSettings[key] = numbers
+                    end
+                else
+                    local number = tonumber(raw)
+                    savedSettings[key] = number or raw
+                end
             end
         end
     end
 end
 
-local function encodeValue(value)
+local function formatValue(value)
 
     local kind = type(value)
 
@@ -129,37 +146,38 @@ local function encodeValue(value)
     end
 
     if kind == "string" then
-        return string.format("%q", value)
+        return (value:gsub("[\r\n]+", " "))
     end
 
     if kind == "table" then
 
-        local parts = {}
-
-        for k, v in pairs(value) do
-            parts[#parts + 1] = "[" .. encodeValue(k) .. "]=" .. encodeValue(v)
-        end
-
-        return "{" .. table.concat(parts, ",") .. "}"
+        return "{" .. table.concat({
+            tostring(value[1]), tostring(value[2]),
+            tostring(value[3]), tostring(value[4])
+        }, ",") .. "}"
     end
 
-    return "nil"
+    return ""
 end
 
 local function saveSettings()
 
-    local parts = {}
+    local lines = {}
 
-    for k, v in pairs(savedSettings) do
-        parts[#parts + 1] = "[" .. encodeValue(k) .. "]=" .. encodeValue(v)
+    for key, value in pairs(savedSettings) do
+        lines[#lines + 1] = key .. "=" .. formatValue(value)
     end
 
-    pcall(writefile, SETTINGS_FILE, "return {" .. table.concat(parts, ",") .. "}\n")
+    pcall(writefile, SETTINGS_FILE, table.concat(lines, "\n") .. "\n")
 end
 
 -- Widget default read from the saved file. Anything missing, or saved as
 -- a different type than the widget expects, keeps the normal default.
+local builtSettings = {}
+
 local function savedValue(id, fallback)
+
+    builtSettings[id] = true
 
     local value = savedSettings[id]
 
@@ -350,6 +368,7 @@ UI.AddTab("Primal Evolved", function(tab)
 
         creatures:SliderInt("creature_range", "Max Distance", 100, 10000, savedValue("creature_range", 2500))
         creatures:SliderInt("creature_size", "Text Size", 10, 30, savedValue("creature_size", 14))
+        creatures:Tip("Level, gender and torpor are hidden until the game replicates them")
 
     elseif creatures.page == 1 then
 
@@ -592,6 +611,10 @@ local function findPositionPart(obj)
     return firstPartChild(obj)
 end
 
+-- Unknown stats stay nil; the label drops the field instead of drawing
+-- a "?" in its place (this build only replicates them for streamed
+-- creatures, so most wild entries have none).
+
 local function getCreatureLevel(model)
 
     local level = model:GetAttribute("Level")
@@ -600,7 +623,7 @@ local function getCreatureLevel(model)
         return tostring(level)
     end
 
-    return "?"
+    return nil
 end
 
 local function getCreatureGender(model)
@@ -608,7 +631,7 @@ local function getCreatureGender(model)
     local female = model:GetAttribute("Female")
 
     if type(female) ~= "boolean" then
-        return "?", Color3.fromRGB(220, 220, 220)
+        return nil, nil
     end
 
     if female then
@@ -633,6 +656,193 @@ local function getCreatureTorporPercent(model)
     end
 
     return math.clamp((current / maximum) * 100, 0, 100)
+end
+
+-- ==========================================
+-- WILD NAME TAGS (level and gender)
+-- ==========================================
+-- Wild models carry no Level/Female attributes in this build, but the
+-- game draws its own nameplate for nearby wilds in PlayerGui:
+-- "Wild Male Triceratops (Lv 115)". Those tags are the only place a
+-- wild creature's level and gender exist on the client, so they are
+-- parsed here and cached per creature. Once a creature has been close
+-- enough for the game to tag it, its level and gender stay on the ESP
+-- while it is tracked.
+
+local wildTagCache = {}
+
+local function parseWildTag(text)
+
+    if type(text) ~= "string" then
+        return nil
+    end
+
+    local body = string.match(text, "^Wild%s+(.+)$")
+
+    if not body then
+        return nil
+    end
+
+    local level = tonumber(string.match(body, "%(Lv%s*(%d+)%)"))
+
+    -- Drop the "(Lv 115)" tail, and anything the game appends after it.
+    local name = string.match(body, "^(.-)%s*%(Lv")
+
+    if not name then
+        name = body
+    end
+
+    local female
+    local sex, rest = string.match(name, "^(%a+)%s+(.+)$")
+
+    if sex == "Male" or sex == "Female" then
+        female = sex == "Female"
+        name = rest
+    end
+
+    name = string.match(name, "^%s*(.-)%s*$")
+
+    if not name or name == "" then
+        return nil
+    end
+
+    return {
+        Name = name,
+        Level = level,
+        Female = female
+    }
+end
+
+-- "Alpha Raptor" (tag) vs "Raptor" (model name) is the same creature.
+local function wildNamesMatch(modelName, tagName)
+
+    local modelLower = string.lower(modelName)
+    local tagLower = string.lower(tagName)
+
+    if modelLower == tagLower then
+        return true
+    end
+
+    return string.sub(tagLower, -#modelLower) == modelLower
+end
+
+local function cacheWildTag(model, info)
+
+    local entry = wildTagCache[model]
+
+    if not entry then
+        entry = {}
+        wildTagCache[model] = entry
+    end
+
+    if info.Level then
+        entry.Level = info.Level
+    end
+
+    if info.Female ~= nil then
+        entry.Female = info.Female
+    end
+end
+
+local function scanWildTags()
+
+    local playerGui = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
+
+    if not playerGui then
+        return
+    end
+
+    local tags = {}
+
+    for _, child in ipairs(playerGui:GetChildren()) do
+
+        if child.Name == "BW_WildName" then
+
+            local label = child:FindFirstChild("Tag")
+            local info = label and parseWildTag(label.Text)
+
+            if info then
+                tags[#tags + 1] = info
+            end
+        end
+    end
+
+    if #tags == 0 then
+        return
+    end
+
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    local origin = root and root.Position
+    local creatures = tracked.Creatures
+    local claimed = {}
+
+    for _, info in ipairs(tags) do
+
+        local best, bestDistance = nil, math.huge
+
+        for obj, data in pairs(creatures) do
+
+            local entry = wildTagCache[obj]
+
+            -- Only creatures that still lack a level need a tag, and one
+            -- tag can only describe one creature.
+            if not claimed[obj] and (not entry or entry.Level == nil) then
+
+                local label = data.Label or obj.Name
+
+                if wildNamesMatch(label, info.Name) then
+
+                    local part = data.Part
+
+                    if not part or not part.Parent then
+                        part = findPositionPart(obj)
+                    end
+
+                    local distance = 0
+
+                    if part and origin then
+                        distance = (part.Position - origin).Magnitude
+                    end
+
+                    if distance < bestDistance then
+                        bestDistance = distance
+                        best = obj
+                    end
+                end
+            end
+        end
+
+        if best then
+            claimed[best] = true
+            cacheWildTag(best, info)
+        end
+    end
+
+    -- Forget creatures the game has removed.
+    for model in pairs(wildTagCache) do
+        if not model.Parent then
+            wildTagCache[model] = nil
+        end
+    end
+end
+
+local function applyWildTag(model, data)
+
+    local entry = wildTagCache[model]
+
+    if not entry then
+        return
+    end
+
+    if not data.Level and entry.Level then
+        data.Level = tostring(entry.Level)
+    end
+
+    if not data.Gender and entry.Female ~= nil then
+        data.Gender = entry.Female and "F" or "M"
+        data.GenderColor = entry.Female and creatureFemaleColor or creatureMaleColor
+    end
 end
 
 -- ==========================================
@@ -661,13 +871,25 @@ end
 -- ==========================================
 -- TURRET CLASSIFICATION
 -- ==========================================
--- Turrets are ordinary container parts tagged with a TurretKind
--- attribute (Heavy, Auto, Rocket, ...). Containers of every kind
--- report ContainerKind = "storage", so TurretKind is the whole test
--- and the object name does not matter.
+-- Turrets live in BadWaveContainers with the other build parts. This
+-- build no longer tags them with TurretKind: the part is a plain Part
+-- named like "HeavyAutoTurret" and holds an art Model called
+-- "TurretArt" whose Kind attribute is Heavy, Auto or Rocket. Older
+-- parts still carry TurretKind, so both tests are kept.
 
 local function isTurretObject(obj)
-    return obj:GetAttribute("TurretKind") ~= nil
+
+    if obj:GetAttribute("TurretKind") ~= nil then
+        return true
+    end
+
+    -- Current build: the turret is a Part named like "HeavyAutoTurret"
+    -- and its art Model "TurretArt" carries Kind (Heavy, Auto, Rocket).
+    if obj:FindFirstChild("TurretArt") then
+        return true
+    end
+
+    return string.find(string.lower(obj.Name), "turret") ~= nil
 end
 
 -- Same priority the game's own TurretStatus.label uses: enabled
@@ -685,13 +907,25 @@ local function getTurretPowerTag(obj)
         return "off"
     end
 
-    local state = obj:GetAttribute("TurretState")
-
-    if type(state) ~= "string" then
-        return nil
+    -- Newer build: power state is published as TurretPowered, and the
+    -- reason key moved to TurretWarning.
+    if obj:GetAttribute("TurretPowered") == false then
+        return "no power"
     end
 
-    return turretStateNames[state] or state
+    local state = obj:GetAttribute("TurretState")
+
+    if type(state) == "string" then
+        return turretStateNames[state] or state
+    end
+
+    local warning = obj:GetAttribute("TurretWarning")
+
+    if type(warning) == "string" and warning ~= "" then
+        return warning
+    end
+
+    return nil
 end
 
 -- ==========================================
@@ -753,7 +987,7 @@ local function creaturePasses(name, levelText)
         end
     end
 
-    -- Unreadable levels ("?") are never filtered out by level.
+    -- Unreadable levels (nil) are never filtered out by level.
     local level = tonumber(levelText)
 
     if level then
@@ -962,6 +1196,75 @@ local function getReadableName(obj)
     return obj.Name
 end
 
+-- The game's wild nameplate reads DisplayName too, which is prettier than
+-- the model name ("Alpha Raptor" instead of "Raptor").
+local function getCreatureName(model)
+
+    local name = model:GetAttribute("DisplayName")
+
+    if type(name) == "string" and name ~= "" and not isMaskedText(name) then
+        return name
+    end
+
+    return model.Name
+end
+
+-- A sleeping body is only named "Sleeper_<userId>"; who it belongs to
+-- lives on the game's own nameplate, a BillboardGui under the body's
+-- SleeperBox part that reads "Sleeping (ACE)".
+
+local function sleeperNameFromText(text)
+
+    if type(text) ~= "string" then
+        return nil
+    end
+
+    local name = text:match("^%s*Sleeping%s*%((.-)%)%s*$") or text
+    name = name:match("^%s*(.-)%s*$")
+
+    if name == "" or isMaskedText(name) then
+        return nil
+    end
+
+    return name
+end
+
+local function getSleeperName(model)
+
+    local box = model:FindFirstChild("SleeperBox")
+
+    if not isPartObject(box) then
+        return nil
+    end
+
+    local name = sleeperNameFromText(box:GetAttribute("BodyOf"))
+        or sleeperNameFromText(box:GetAttribute("Title"))
+
+    if name then
+        return name
+    end
+
+    local plate = box:FindFirstChild("SleeperName")
+
+    if not plate then
+        return nil
+    end
+
+    for _, label in ipairs(plate:GetDescendants()) do
+
+        if label.ClassName == "TextLabel" then
+
+            name = sleeperNameFromText(label.Text)
+
+            if name then
+                return name
+            end
+        end
+    end
+
+    return nil
+end
+
 -- ==========================================
 -- ADD / REMOVE OBJECTS
 -- ==========================================
@@ -1002,11 +1305,30 @@ local function addObject(obj, category, knownPart)
         data.Label = getReadableName(obj)
     end
 
+    -- Current build gives turrets no Title, so the art Kind (Heavy, Auto,
+    -- Rocket) is used to build a readable name.
+    if category == "Turrets" and data.Label == obj.Name then
+
+        local art = obj:FindFirstChild("TurretArt")
+        local kind = art and art:GetAttribute("Kind")
+
+        if type(kind) == "string" and kind ~= "" then
+            data.Label = kind .. " Turret"
+        end
+    end
+
+    if category == "Sleepers" then
+        data.SleeperName = getSleeperName(obj)
+    end
+
     if category == "Creatures" then
+        -- DisplayName is what the game's own wild nameplate shows.
+        data.Label = getCreatureName(obj)
         data.Level = getCreatureLevel(obj)
         data.Gender, data.GenderColor = getCreatureGender(obj)
         data.TorporPercent = getCreatureTorporPercent(obj)
         data.NextTorporUpdate = 0
+        applyWildTag(obj, data)
     end
 
     tracked[category][obj] = data
@@ -1264,8 +1586,17 @@ local function scanAll()
                         return false
                     end
 
-                    if onlyDestructible and tonumber(obj:GetAttribute("Health")) == nil then
-                        return false
+                    if onlyDestructible then
+
+                        local health = tonumber(obj:GetAttribute("Health"))
+
+                        -- The game no longer publishes Health for every
+                        -- build part: most parts now report no attributes
+                        -- at all. Hide only a part that reports attributes
+                        -- and has no Health, so unknown parts stay visible.
+                        if health == nil and #obj:GetAttributes() > 0 then
+                            return false
+                        end
                     end
 
                     return true
@@ -1470,6 +1801,34 @@ local colourGetters = {
     creature_color = function() return colors.Creatures end
 }
 
+-- Keys left behind by older versions (or by features since removed) would
+-- otherwise be written back to the file forever, so drop them here.
+do
+    local known = {}
+
+    for _, id in ipairs(savedIds) do
+        known[id] = true
+    end
+
+    for id in pairs(colourGetters) do
+        known[id] = true
+    end
+
+    local removed = false
+
+    for key in pairs(savedSettings) do
+
+        if not known[key] and not key:match("^kb_") then
+            savedSettings[key] = nil
+            removed = true
+        end
+    end
+
+    if removed then
+        saveSettings()
+    end
+end
+
 task.spawn(function()
 
     while alive do
@@ -1480,7 +1839,16 @@ task.spawn(function()
 
         for _, id in ipairs(savedIds) do
 
-            local ok, value = pcall(UI.GetValue, id)
+            -- Only ids whose widget has actually been built: a section on
+            -- a never-opened page returns nothing useful and would
+            -- overwrite the saved value with a default.
+            local ok, value = false, nil
+
+            if builtSettings[id] then
+                ok, value = pcall(function()
+                    return UI.GetValue(id)
+                end)
+            end
 
             if ok and value ~= nil and savedSettings[id] ~= value then
                 savedSettings[id] = value
@@ -1509,18 +1877,15 @@ task.spawn(function()
 
         for name, widget in pairs(kbWidgets) do
 
-            local ok, key = pcall(function()
-                return widget:GetKey()
+            -- GetKey() can still be nil right after a rebuild; converting
+            -- inside the pcall keeps one bad widget from killing the loop.
+            local ok, vk = pcall(function()
+                return toVK(widget:GetKey())
             end)
 
-            if ok then
-
-                local vk = toVK(key)
-
-                if savedSettings["kb_" .. name] ~= vk then
-                    savedSettings["kb_" .. name] = vk
-                    changed = true
-                end
+            if ok and vk and savedSettings["kb_" .. name] ~= vk then
+                savedSettings["kb_" .. name] = vk
+                changed = true
             end
         end
 
@@ -1635,11 +2000,17 @@ local function buildCreatureLayout(
 )
 
     local name = tostring(data.Label or "Creature")
-    local level = "[lvl " .. tostring(data.Level or "?") .. "]"
-    local genderLabel = "[" .. (data.Gender or "?") .. "]"
-    local torporLabel = data.TorporPercent
+
+    -- Fields the game has not replicated are left out, not drawn as "?".
+    showLevel = showLevel and data.Level ~= nil
+    showGender = showGender and data.Gender ~= nil
+    showTorpor = showTorpor and data.TorporPercent ~= nil
+
+    local level = showLevel and ("[lvl " .. tostring(data.Level) .. "]") or ""
+    local genderLabel = showGender and ("[" .. data.Gender .. "]") or ""
+    local torporLabel = showTorpor
         and string.format("[T %.0f%%]", data.TorporPercent)
-        or "[T ?]"
+        or ""
 
     local gap = textSize * 0.35
 
@@ -1718,6 +2089,13 @@ local function renderFrame(dt)
     local verifySlot = renderTick % 10
     local stickySlot = renderTick % 4
     local refreshSlot = renderTick % SLOT_COUNT
+
+    -- A wild creature's level and gender only exist in the game's own
+    -- name tag, which is redrawn a few times a second; twice a second is
+    -- plenty and keeps this off the per-frame path.
+    if renderTick % 10 == 0 then
+        scanWildTags()
+    end
 
     -- PANIC: hide every label and tracer at once without touching the
     -- category toggles, so pressing the key again brings everything back.
@@ -1888,13 +2266,16 @@ local function renderFrame(dt)
                     continue
                 end
 
-                -- Gender/level are effectively static. One attribute read
-                -- costs ~0.4 ms, so torpor refreshes every two seconds.
+                -- Attributes are replicated late (and level can arrive
+                -- after the creature is first tracked), so all three are
+                -- re-read every two seconds, one creature per tick.
                 if now >= (data.NextTorporUpdate or 0)
                     and data.Slot == refreshSlot then
+                    data.Level = getCreatureLevel(obj)
                     data.Gender, data.GenderColor = getCreatureGender(obj)
                     data.TorporPercent = getCreatureTorporPercent(obj)
                     data.NextTorporUpdate = now + 2
+                    applyWildTag(obj, data)
                 end
 
                 local layout = data.Layout
@@ -2089,7 +2470,7 @@ local function renderFrame(dt)
                         data.NextHealthUpdate = now + 2
                     end
 
-                    local hpText = "?"
+                    local hpText = nil
 
                     if data.HealthCurrent and data.HealthMax then
 
@@ -2104,7 +2485,9 @@ local function renderFrame(dt)
                         hpText = tostring(math.floor(data.HealthCurrent))
                     end
 
-                    healthLabel = " [HP " .. hpText .. "]"
+                    if hpText then
+                        healthLabel = " [HP " .. hpText .. "]"
+                    end
                 end
 
                 local meters = math.floor(distance)
@@ -2123,7 +2506,8 @@ local function renderFrame(dt)
                         label = "XP Node [" .. meters .. "m]"
 
                     elseif category == "Sleepers" then
-                        label = "Sleeper [" .. meters .. "m]"
+                        label = (data.SleeperName or "Sleeper")
+                            .. " [" .. meters .. "m]"
 
                     else
                         label = data.Label
@@ -2238,4 +2622,4 @@ if type(_G) == "table" then
     _G.PrimalESP_Cleanup = cleanup
 end
 
-print("Primal Evolved ESP loaded successfully!")
+print("loaded successfully!")
