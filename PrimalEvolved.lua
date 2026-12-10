@@ -1,5 +1,5 @@
 -- ==========================================================
--- Primal Evolved ESP (Matcha)
+-- Primal Evolved ESP (skeet_lib UI)
 -- ==========================================================
 
 local Players = game:GetService("Players")
@@ -75,21 +75,12 @@ local colors = {
 }
 
 local creatureNameColor = Color3.fromRGB(255, 255, 255)
-local creatureLevelColor = Color3.fromRGB(0, 255, 100)
 local creatureDistanceColor = Color3.fromRGB(255, 80, 80)
-local creatureMaleColor = Color3.fromRGB(80, 160, 255)
-local creatureFemaleColor = Color3.fromRGB(255, 105, 180)
-local creatureTorporColor = Color3.fromRGB(190, 100, 255)
-local creatureGenderDefaultColor = Color3.fromRGB(220, 220, 220)
 
 local kbWidgets = {}
 
 local scanBusy = false
 local refreshRequested = false
-
--- ==========================================
--- MATCHA MENU
--- ==========================================
 
 -- ==========================================
 -- SAVED SETTINGS
@@ -212,8 +203,6 @@ do
         { "sleeper_color", function(c) colors.Sleepers = c end },
         { "creature_color", function(c) colors.Creatures = c end },
         { "creature_name_color", function(c) creatureNameColor = c end },
-        { "creature_level_color", function(c) creatureLevelColor = c end },
-        { "creature_torpor_color", function(c) creatureTorporColor = c end },
         { "creature_distance_color", function(c) creatureDistanceColor = c end }
     }
 
@@ -232,195 +221,345 @@ do
     end
 end
 
-UI.AddTab("Primal Evolved", function(tab)
+-- ==========================================
+-- SETTING VALUES
+-- ==========================================
+-- The ESP logic reads its options through UI.GetValue(id), the same call the
+-- old Matcha menu offered. Here a plain table holds the values and the skeet
+-- widgets keep it up to date.
 
-    -- ======================================
-    -- LEFT COLUMN: simple ESPs
-    -- ======================================
+local values = {}
+local elements = {}
 
-    -- XP NOTES
+local UI = {}
 
-    local notes = tab:Section("XP NOTES", "Left")
+function UI.GetValue(id)
+    return values[id]
+end
 
-    notes:Toggle("lid_enabled", "Enable Notes ESP", savedValue("lid_enabled", true))
-    kbWidgets.Notes = notes:Keybind("lid_kb", savedValue("lid_kb", 0x70), "toggle") -- F1
+function UI.SetValue(id, value)
 
-    notes:Toggle("notes_text", "Show Text", savedValue("notes_text", true))
-    local lid_colorR, lid_colorG, lid_colorB, lid_colorA = savedColour("lid_color", 1, 1, 1, 1)
-    notes:ColorPicker("lid_color", lid_colorR, lid_colorG, lid_colorB, lid_colorA, function(c)
-        colors.Notes = c
-    end)
+    local element = elements[id]
 
-    notes:Toggle("lid_tracer", "Show Tracers", savedValue("lid_tracer", false))
-
-    notes:SliderInt("notes_range", "Max Distance", 100, 10000, savedValue("notes_range", 2500))
-    notes:SliderInt("notes_size", "Text Size", 10, 30, savedValue("notes_size", 14))
-
-    -- CONTAINERS
-
-    local containers = tab:Section("CONTAINERS", "Left")
-
-    containers:Toggle("container_enabled", "Enable Containers ESP", savedValue("container_enabled", true))
-    kbWidgets.Containers = containers:Keybind("container_kb", savedValue("container_kb", 0x71), "toggle") -- F2
-
-    containers:Toggle("container_text", "Show Text", savedValue("container_text", true))
-    local container_colorR, container_colorG, container_colorB, container_colorA = savedColour("container_color", 0, 1, 0.59, 1)
-    containers:ColorPicker("container_color", container_colorR, container_colorG, container_colorB, container_colorA, function(c)
-        colors.Containers = c
-    end)
-
-    containers:Toggle("container_show_health", "Show Health", savedValue("container_show_health", true))
-    containers:Toggle("container_only_destructible", "Hide Non-Destructible", savedValue("container_only_destructible", true))
-
-    containers:Toggle("container_tracer", "Show Tracers", savedValue("container_tracer", false))
-
-    containers:SliderInt("container_range", "Max Distance", 100, 10000, savedValue("container_range", 2500))
-    containers:SliderInt("container_size", "Text Size", 10, 30, savedValue("container_size", 14))
-
-    -- TURRETS
-
-    local turrets = tab:Section("TURRETS", "Left")
-
-    turrets:Toggle("turret_enabled", "Enable Turret ESP", savedValue("turret_enabled", true))
-    kbWidgets.Turrets = turrets:Keybind("turret_kb", savedValue("turret_kb", 0x75), "toggle") -- F6
-
-    turrets:Toggle("turret_text", "Show Text", savedValue("turret_text", true))
-    local turret_colorR, turret_colorG, turret_colorB, turret_colorA = savedColour("turret_color", 1, 0.67, 0.24, 1)
-    turrets:ColorPicker("turret_color", turret_colorR, turret_colorG, turret_colorB, turret_colorA, function(c)
-        colors.Turrets = c
-    end)
-
-    turrets:Toggle("turret_show_health", "Show Health", savedValue("turret_show_health", true))
-
-    turrets:Toggle("turret_tracer", "Show Tracers", savedValue("turret_tracer", false))
-
-    turrets:SliderInt("turret_range", "Max Distance", 100, 10000, savedValue("turret_range", 2500))
-    turrets:SliderInt("turret_size", "Text Size", 10, 30, savedValue("turret_size", 14))
-
-    -- SLEEPERS
-
-    local sleepers = tab:Section("SLEEPERS", "Left")
-
-    sleepers:Toggle("sleeper_enabled", "Enable Sleeper ESP", savedValue("sleeper_enabled", true))
-    kbWidgets.Sleepers = sleepers:Keybind("sleeper_kb", savedValue("sleeper_kb", 0x73), "toggle") -- F4
-
-    sleepers:Toggle("sleeper_text", "Show Text", savedValue("sleeper_text", true))
-    local sleeper_colorR, sleeper_colorG, sleeper_colorB, sleeper_colorA = savedColour("sleeper_color", 0.78, 0.39, 1, 1)
-    sleepers:ColorPicker("sleeper_color", sleeper_colorR, sleeper_colorG, sleeper_colorB, sleeper_colorA, function(c)
-        colors.Sleepers = c
-    end)
-
-    sleepers:Toggle("sleeper_tracer", "Show Tracers", savedValue("sleeper_tracer", false))
-
-    sleepers:SliderInt("sleeper_range", "Max Distance", 100, 10000, savedValue("sleeper_range", 2500))
-    sleepers:SliderInt("sleeper_size", "Text Size", 10, 30, savedValue("sleeper_size", 14))
-
-    -- ======================================
-    -- RIGHT COLUMN: creatures + settings
-    -- (tabbed sections keep the long ones short;
-    --  keybinds live on the FIRST page so they
-    --  always exist)
-    -- ======================================
-
-    -- CREATURES
-
-    local creatures = tab:Section(
-        "CREATURES",
-        "Right",
-        { "General", "Filters" }
-    )
-
-    if creatures.page == 0 then
-
-        creatures:Toggle("creature_enabled", "Enable Creature ESP", savedValue("creature_enabled", true))
-        kbWidgets.Creatures = creatures:Keybind("creature_kb", savedValue("creature_kb", 0x72), "toggle") -- F3
-
-        creatures:Toggle("creature_show_name", "Show Name", savedValue("creature_show_name", true))
-        local creature_name_colorR, creature_name_colorG, creature_name_colorB, creature_name_colorA = savedColour("creature_name_color", 1, 1, 1, 1)
-        creatures:ColorPicker("creature_name_color", creature_name_colorR, creature_name_colorG, creature_name_colorB, creature_name_colorA, function(c)
-            creatureNameColor = c
+    if element and element.Set then
+        pcall(function()
+            element:Set(value)
         end)
+    else
+        values[id] = value
+    end
+end
 
-        creatures:Toggle("creature_show_level", "Show Level", savedValue("creature_show_level", true))
-        local creature_level_colorR, creature_level_colorG, creature_level_colorB, creature_level_colorA = savedColour("creature_level_color", 0, 1, 0.39, 1)
-        creatures:ColorPicker("creature_level_color", creature_level_colorR, creature_level_colorG, creature_level_colorB, creature_level_colorA, function(c)
-            creatureLevelColor = c
-        end)
+-- ==========================================
+-- SKEET MENU
+-- ==========================================
+-- The menu is skeet_lib (github.com/Bero667/skeet_lib). Matcha drops the
+-- return value of a chunk, so the source and its baked fonts are stitched
+-- together here and the library hands itself out as _G.SkeetLib.
 
-        creatures:Toggle("creature_show_gender", "Show Gender", savedValue("creature_show_gender", true))
-        creatures:Toggle("creature_show_torpor", "Show Torpor %", savedValue("creature_show_torpor", true))
-        local creature_torpor_colorR, creature_torpor_colorG, creature_torpor_colorB, creature_torpor_colorA = savedColour("creature_torpor_color", 0.75, 0.39, 1, 1)
-        creatures:ColorPicker("creature_torpor_color", creature_torpor_colorR, creature_torpor_colorG, creature_torpor_colorB, creature_torpor_colorA, function(c)
-            creatureTorporColor = c
-        end)
+local SKEET_BASE = "https://raw.githubusercontent.com/Bero667/skeet_lib/main/"
 
-        creatures:Toggle("creature_show_distance", "Show Distance", savedValue("creature_show_distance", true))
-        local creature_distance_colorR, creature_distance_colorG, creature_distance_colorB, creature_distance_colorA = savedColour("creature_distance_color", 1, 0.31, 0.31, 1)
-        creatures:ColorPicker("creature_distance_color", creature_distance_colorR, creature_distance_colorG, creature_distance_colorB, creature_distance_colorA, function(c)
-            creatureDistanceColor = c
-        end)
+local function loadSkeet()
 
-        creatures:Toggle("creature_tracer", "Show Tracers", savedValue("creature_tracer", false))
-        local creature_colorR, creature_colorG, creature_colorB, creature_colorA = savedColour("creature_color", 1, 0.39, 0.39, 1)
-        creatures:ColorPicker("creature_color", creature_colorR, creature_colorG, creature_colorB, creature_colorA, function(c)
-            colors.Creatures = c
-        end)
+    local source = httpget(SKEET_BASE .. "src/skeet_lib.lua")
+    local fonts = httpget(SKEET_BASE .. "fonts/skeet_fonts.lua")
 
-        creatures:SliderInt("creature_range", "Max Distance", 100, 10000, savedValue("creature_range", 2500))
-        creatures:SliderInt("creature_size", "Text Size", 10, 30, savedValue("creature_size", 14))
-        creatures:Tip("Level, gender and torpor are hidden until the game replicates them")
-
-    elseif creatures.page == 1 then
-
-        creatures:InputText("creature_filter", "Names (comma separated)", savedValue("creature_filter", ""))
-        creatures:Tip("Part of a name works, e.g. rex, raptor. Empty = no name filter")
-
-        creatures:Combo(
-            "creature_filter_mode",
-            "Name Filter Mode",
-            { "Show only these", "Hide these" },
-            savedValue("creature_filter_mode", 0)
-        )
-
-        creatures:SliderInt("creature_min_level", "Min Level (0 = off)", 0, 1000, savedValue("creature_min_level", 0))
-        creatures:SliderInt("creature_max_level", "Max Level (0 = off)", 0, 1000, savedValue("creature_max_level", 0))
+    if type(source) ~= "string" or source == "" then
+        error("skeet_lib: source download failed")
     end
 
-    -- SETTINGS
-
-    local settings = tab:Section(
-        "SETTINGS",
-        "Right",
-        { "Display", "Limits" }
-    )
-
-    if settings.page == 0 then
-
-        settings:SliderInt("esp_fps", "Refresh Rate (FPS)", 1, 60, savedValue("esp_fps", 20))
-        settings:SliderInt("smooth_speed", "Smoothing", 1, 30, savedValue("smooth_speed", 8))
-        settings:SliderInt("scan_interval", "Scan Interval (Seconds)", 1, 30, savedValue("scan_interval", 5))
-
-        settings:Button("Refresh ESP", function()
-            refreshRequested = true
-        end)
-
-        settings:Toggle("refresh_key_on", "Refresh Keybind", savedValue("refresh_key_on", true))
-        kbWidgets.Refresh = settings:Keybind("refresh_kb", savedValue("refresh_kb", 0x74), "toggle") -- F5
-
-        settings:Toggle("panic_hide", "Panic (Hide All)", savedValue("panic_hide", false))
-        kbWidgets.Panic = settings:Keybind("panic_kb", savedValue("panic_kb", 0x77), "toggle") -- F8
-
-    elseif settings.page == 1 then
-
-        settings:SliderInt("max_notes", "Max XP Notes", 0, 500, savedValue("max_notes", 100))
-        settings:SliderInt("max_containers", "Max Containers", 0, 500, savedValue("max_containers", 100))
-        settings:SliderInt("max_turrets", "Max Turrets", 0, 500, savedValue("max_turrets", 100))
-        settings:SliderInt("max_creatures", "Max Creatures", 0, 500, savedValue("max_creatures", 60))
-        settings:SliderInt("max_sleepers", "Max Sleepers", 0, 500, savedValue("max_sleepers", 100))
-        settings:SliderInt("drawing_budget", "Drawing Budget (0 = off)", 0, 6000, savedValue("drawing_budget", 1200))
+    if type(fonts) ~= "string" or fonts == "" then
+        error("skeet_lib: font download failed")
     end
 
+    fonts = fonts:gsub("^%s*return%s+", "")
+
+    local at = source:find("__FONTS__", 1, true)
+
+    if not at then
+        error("skeet_lib: font placeholder missing")
+    end
+
+    loadstring(source:sub(1, at - 1) .. fonts .. source:sub(at + 9))()
+
+    return _G.SkeetLib
+end
+
+local Lib = loadSkeet()
+
+if not Lib then
+    error("skeet_lib did not load")
+end
+
+print("skeet_lib loaded")
+
+local window = Lib:Window({
+    Name = "Primal Evolved",
+    Key = "Insert",
+    Size = { 720, 580 },
+    MinSize = { 600, 480 }
+})
+
+local espTab = window:Tab({ Name = "ESP" })
+local creatureTab = window:Tab({ Name = "Creatures" })
+local settingsTab = window:Tab({ Name = "Settings" })
+
+-- ==========================================
+-- WIDGET HELPERS
+-- ==========================================
+
+local function addToggle(group, id, name, default)
+
+    local box = group:Checkbox({
+        Name = name,
+        Default = default == true,
+        Callback = function(value)
+            values[id] = value
+        end
+    })
+
+    values[id] = default == true
+    elements[id] = box
+
+    return box
+end
+
+local function addSlider(group, id, name, min, max, default)
+
+    local slider = group:Slider({
+        Name = name,
+        Min = min,
+        Max = max,
+        Step = 1,
+        Default = default,
+        Callback = function(value)
+            values[id] = value
+        end
+    })
+
+    values[id] = slider:Get()
+    elements[id] = slider
+
+    return slider
+end
+
+-- The game stores the name filter mode as 0 or 1, so the combo index is
+-- stored one lower than the option it shows.
+local function addMode(group, id, name, options, default)
+
+    local combo = group:Combo({
+        Name = name,
+        Options = options,
+        Default = default + 1,
+        Callback = function()
+            values[id] = (combo:GetIndex() or 1) - 1
+        end
+    })
+
+    values[id] = default
+    elements[id] = combo
+
+    return combo
+end
+
+local function addText(group, id, name, placeholder, default)
+
+    local box = group:Textbox({
+        Name = name,
+        Placeholder = placeholder,
+        Default = default,
+        Callback = function(value)
+            values[id] = value
+        end
+    })
+
+    values[id] = tostring(default or "")
+    elements[id] = box
+
+    return box
+end
+
+local function addColour(group, name, colour, apply)
+
+    local row = group:Label(name)
+
+    row:ColorPicker({
+        Default = colour,
+        Callback = function(c)
+            apply(c)
+        end
+    })
+
+    return row
+end
+
+local function addHotkey(group, id, name, default)
+
+    local row = group:Label(name)
+
+    local key = row:Hotkey({
+        Default = default,
+        Mode = 2
+    })
+
+    kbWidgets[id] = key
+
+    return key
+end
+
+-- ==========================================
+-- TAB: ESP
+-- ==========================================
+
+-- XP NOTES
+
+local notes = espTab:Group({ Name = "XP NOTES", Grid = { 0, 12, 0, 12 } })
+
+addToggle(notes, "lid_enabled", "Enable Notes ESP", savedValue("lid_enabled", true))
+addHotkey(notes, "Notes", "Toggle Hotkey", savedValue("lid_kb", 0x70)) -- F1
+
+addColour(notes, "Colour", colors.Notes, function(c)
+    colors.Notes = c
 end)
+
+addToggle(notes, "lid_tracer", "Show Tracers", savedValue("lid_tracer", false))
+
+addSlider(notes, "notes_range", "Max Distance", 100, 10000, savedValue("notes_range", 2500))
+addSlider(notes, "notes_size", "Text Size", 10, 30, savedValue("notes_size", 14))
+
+-- CONTAINERS
+
+local containers = espTab:Group({ Name = "CONTAINERS", Grid = { 0, 12, 12, 12 } })
+
+addToggle(containers, "container_enabled", "Enable Containers ESP", savedValue("container_enabled", true))
+addHotkey(containers, "Containers", "Toggle Hotkey", savedValue("container_kb", 0x71)) -- F2
+
+addColour(containers, "Colour", colors.Containers, function(c)
+    colors.Containers = c
+end)
+
+addToggle(containers, "container_show_health", "Show Health", savedValue("container_show_health", true))
+addToggle(containers, "container_only_destructible", "Hide Non-Destructible", savedValue("container_only_destructible", true))
+addToggle(containers, "container_tracer", "Show Tracers", savedValue("container_tracer", false))
+
+addSlider(containers, "container_range", "Max Distance", 100, 10000, savedValue("container_range", 2500))
+addSlider(containers, "container_size", "Text Size", 10, 30, savedValue("container_size", 14))
+
+-- TURRETS
+
+local turrets = espTab:Group({ Name = "TURRETS", Grid = { 12, 12, 0, 12 } })
+
+addToggle(turrets, "turret_enabled", "Enable Turret ESP", savedValue("turret_enabled", true))
+addHotkey(turrets, "Turrets", "Toggle Hotkey", savedValue("turret_kb", 0x75)) -- F6
+
+addColour(turrets, "Colour", colors.Turrets, function(c)
+    colors.Turrets = c
+end)
+
+addToggle(turrets, "turret_show_health", "Show Health", savedValue("turret_show_health", true))
+addToggle(turrets, "turret_tracer", "Show Tracers", savedValue("turret_tracer", false))
+
+addSlider(turrets, "turret_range", "Max Distance", 100, 10000, savedValue("turret_range", 2500))
+addSlider(turrets, "turret_size", "Text Size", 10, 30, savedValue("turret_size", 14))
+
+-- SLEEPERS
+
+local sleepers = espTab:Group({ Name = "SLEEPERS", Grid = { 12, 12, 12, 12 } })
+
+addToggle(sleepers, "sleeper_enabled", "Enable Sleeper ESP", savedValue("sleeper_enabled", true))
+addHotkey(sleepers, "Sleepers", "Toggle Hotkey", savedValue("sleeper_kb", 0x73)) -- F4
+
+addColour(sleepers, "Colour", colors.Sleepers, function(c)
+    colors.Sleepers = c
+end)
+
+addToggle(sleepers, "sleeper_tracer", "Show Tracers", savedValue("sleeper_tracer", false))
+
+addSlider(sleepers, "sleeper_range", "Max Distance", 100, 10000, savedValue("sleeper_range", 2500))
+addSlider(sleepers, "sleeper_size", "Text Size", 10, 30, savedValue("sleeper_size", 14))
+
+-- ==========================================
+-- TAB: CREATURES
+-- ==========================================
+
+local creatures = creatureTab:Group({ Name = "CREATURES", Grid = { 0, 12, 0, 14 } })
+
+addToggle(creatures, "creature_enabled", "Enable Creature ESP", savedValue("creature_enabled", true))
+addHotkey(creatures, "Creatures", "Toggle Hotkey", savedValue("creature_kb", 0x72)) -- F3
+
+addToggle(creatures, "creature_show_name", "Show Name", savedValue("creature_show_name", true))
+addColour(creatures, "Name Colour", creatureNameColor, function(c)
+    creatureNameColor = c
+end)
+
+addToggle(creatures, "creature_show_distance", "Show Distance", savedValue("creature_show_distance", true))
+addColour(creatures, "Distance Colour", creatureDistanceColor, function(c)
+    creatureDistanceColor = c
+end)
+
+addToggle(creatures, "creature_tracer", "Show Tracers", savedValue("creature_tracer", false))
+addColour(creatures, "Tracer Colour", colors.Creatures, function(c)
+    colors.Creatures = c
+end)
+
+addSlider(creatures, "creature_range", "Max Distance", 100, 10000, savedValue("creature_range", 2500))
+addSlider(creatures, "creature_size", "Text Size", 10, 30, savedValue("creature_size", 14))
+
+-- FILTERS
+
+local filters = creatureTab:Group({ Name = "FILTERS", Grid = { 12, 12, 0, 7 } })
+
+addText(
+    filters,
+    "creature_filter",
+    "Names (comma separated)",
+    "rex, raptor",
+    savedValue("creature_filter", "")
+)
+
+filters:Label("Part of a name works. Empty = no filter")
+
+addMode(
+    filters,
+    "creature_filter_mode",
+    "Name Filter Mode",
+    { "Show only these", "Hide these" },
+    savedValue("creature_filter_mode", 0)
+)
+
+
+-- ==========================================
+-- TAB: SETTINGS
+-- ==========================================
+
+local settings = settingsTab:Group({ Name = "DISPLAY", Grid = { 0, 12, 0, 13 } })
+
+addSlider(settings, "esp_fps", "Refresh Rate (FPS)", 1, 60, savedValue("esp_fps", 20))
+addSlider(settings, "smooth_speed", "Smoothing", 1, 30, savedValue("smooth_speed", 8))
+addSlider(settings, "scan_interval", "Scan Interval (Seconds)", 1, 30, savedValue("scan_interval", 5))
+
+settings:Button({
+    Name = "Refresh ESP",
+    Callback = function()
+        refreshRequested = true
+    end
+})
+
+addToggle(settings, "refresh_key_on", "Refresh Keybind", savedValue("refresh_key_on", true))
+addHotkey(settings, "Refresh", "Refresh Hotkey", savedValue("refresh_kb", 0x74)) -- F5
+
+addToggle(settings, "panic_hide", "Panic (Hide All)", savedValue("panic_hide", false))
+addHotkey(settings, "Panic", "Panic Hotkey", savedValue("panic_kb", 0x77)) -- F8
+
+local limits = settingsTab:Group({ Name = "LIMITS", Grid = { 12, 12, 0, 13 } })
+
+addSlider(limits, "max_notes", "Max XP Notes", 0, 500, savedValue("max_notes", 100))
+addSlider(limits, "max_containers", "Max Containers", 0, 500, savedValue("max_containers", 100))
+addSlider(limits, "max_turrets", "Max Turrets", 0, 500, savedValue("max_turrets", 100))
+addSlider(limits, "max_creatures", "Max Creatures", 0, 500, savedValue("max_creatures", 60))
+addSlider(limits, "max_sleepers", "Max Sleepers", 0, 500, savedValue("max_sleepers", 100))
+addSlider(limits, "drawing_budget", "Drawing Budget (0 = off)", 0, 6000, savedValue("drawing_budget", 1200))
+
 
 -- ==========================================
 -- SETTING REFERENCES
@@ -432,13 +571,6 @@ local enabledKeys = {
     Turrets = "turret_enabled",
     Creatures = "creature_enabled",
     Sleepers = "sleeper_enabled"
-}
-
-local textKeys = {
-    Notes = "notes_text",
-    Containers = "container_text",
-    Turrets = "turret_text",
-    Sleepers = "sleeper_text"
 }
 
 local tracerKeys = {
@@ -611,240 +743,6 @@ local function findPositionPart(obj)
     return firstPartChild(obj)
 end
 
--- Unknown stats stay nil; the label drops the field instead of drawing
--- a "?" in its place (this build only replicates them for streamed
--- creatures, so most wild entries have none).
-
-local function getCreatureLevel(model)
-
-    local level = model:GetAttribute("Level")
-
-    if level ~= nil then
-        return tostring(level)
-    end
-
-    return nil
-end
-
-local function getCreatureGender(model)
-
-    local female = model:GetAttribute("Female")
-
-    if type(female) ~= "boolean" then
-        return nil, nil
-    end
-
-    if female then
-        return "F", creatureFemaleColor
-    end
-
-    return "M", creatureMaleColor
-end
-
-local function getCreatureTorporPercent(model)
-
-    local current = model:GetAttribute("Torpor")
-    if current == nil then current = model:GetAttribute("CurrentTorpor") end
-    if current == nil then current = model:GetAttribute("TorporValue") end
-
-    local maximum = model:GetAttribute("MaxTorpor")
-    current = tonumber(current)
-    maximum = tonumber(maximum)
-
-    if current == nil or maximum == nil or maximum <= 0 then
-        return nil
-    end
-
-    return math.clamp((current / maximum) * 100, 0, 100)
-end
-
--- ==========================================
--- WILD NAME TAGS (level and gender)
--- ==========================================
--- Wild models carry no Level/Female attributes in this build, but the
--- game draws its own nameplate for nearby wilds in PlayerGui:
--- "Wild Male Triceratops (Lv 115)". Those tags are the only place a
--- wild creature's level and gender exist on the client, so they are
--- parsed here and cached per creature. Once a creature has been close
--- enough for the game to tag it, its level and gender stay on the ESP
--- while it is tracked.
-
-local wildTagCache = {}
-
-local function parseWildTag(text)
-
-    if type(text) ~= "string" then
-        return nil
-    end
-
-    local body = string.match(text, "^Wild%s+(.+)$")
-
-    if not body then
-        return nil
-    end
-
-    local level = tonumber(string.match(body, "%(Lv%s*(%d+)%)"))
-
-    -- Drop the "(Lv 115)" tail, and anything the game appends after it.
-    local name = string.match(body, "^(.-)%s*%(Lv")
-
-    if not name then
-        name = body
-    end
-
-    local female
-    local sex, rest = string.match(name, "^(%a+)%s+(.+)$")
-
-    if sex == "Male" or sex == "Female" then
-        female = sex == "Female"
-        name = rest
-    end
-
-    name = string.match(name, "^%s*(.-)%s*$")
-
-    if not name or name == "" then
-        return nil
-    end
-
-    return {
-        Name = name,
-        Level = level,
-        Female = female
-    }
-end
-
--- "Alpha Raptor" (tag) vs "Raptor" (model name) is the same creature.
-local function wildNamesMatch(modelName, tagName)
-
-    local modelLower = string.lower(modelName)
-    local tagLower = string.lower(tagName)
-
-    if modelLower == tagLower then
-        return true
-    end
-
-    return string.sub(tagLower, -#modelLower) == modelLower
-end
-
-local function cacheWildTag(model, info)
-
-    local entry = wildTagCache[model]
-
-    if not entry then
-        entry = {}
-        wildTagCache[model] = entry
-    end
-
-    if info.Level then
-        entry.Level = info.Level
-    end
-
-    if info.Female ~= nil then
-        entry.Female = info.Female
-    end
-end
-
-local function scanWildTags()
-
-    local playerGui = LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui")
-
-    if not playerGui then
-        return
-    end
-
-    local tags = {}
-
-    for _, child in ipairs(playerGui:GetChildren()) do
-
-        if child.Name == "BW_WildName" then
-
-            local label = child:FindFirstChild("Tag")
-            local info = label and parseWildTag(label.Text)
-
-            if info then
-                tags[#tags + 1] = info
-            end
-        end
-    end
-
-    if #tags == 0 then
-        return
-    end
-
-    local character = LocalPlayer.Character
-    local root = character and character:FindFirstChild("HumanoidRootPart")
-    local origin = root and root.Position
-    local creatures = tracked.Creatures
-    local claimed = {}
-
-    for _, info in ipairs(tags) do
-
-        local best, bestDistance = nil, math.huge
-
-        for obj, data in pairs(creatures) do
-
-            local entry = wildTagCache[obj]
-
-            -- Only creatures that still lack a level need a tag, and one
-            -- tag can only describe one creature.
-            if not claimed[obj] and (not entry or entry.Level == nil) then
-
-                local label = data.Label or obj.Name
-
-                if wildNamesMatch(label, info.Name) then
-
-                    local part = data.Part
-
-                    if not part or not part.Parent then
-                        part = findPositionPart(obj)
-                    end
-
-                    local distance = 0
-
-                    if part and origin then
-                        distance = (part.Position - origin).Magnitude
-                    end
-
-                    if distance < bestDistance then
-                        bestDistance = distance
-                        best = obj
-                    end
-                end
-            end
-        end
-
-        if best then
-            claimed[best] = true
-            cacheWildTag(best, info)
-        end
-    end
-
-    -- Forget creatures the game has removed.
-    for model in pairs(wildTagCache) do
-        if not model.Parent then
-            wildTagCache[model] = nil
-        end
-    end
-end
-
-local function applyWildTag(model, data)
-
-    local entry = wildTagCache[model]
-
-    if not entry then
-        return
-    end
-
-    if not data.Level and entry.Level then
-        data.Level = tostring(entry.Level)
-    end
-
-    if not data.Gender and entry.Female ~= nil then
-        data.Gender = entry.Female and "F" or "M"
-        data.GenderColor = entry.Female and creatureFemaleColor or creatureMaleColor
-    end
-end
-
 -- ==========================================
 -- RESOURCE HEALTH (containers, turrets)
 -- ==========================================
@@ -959,57 +857,33 @@ local function getNameFilter()
     return filterCache.names
 end
 
-local function creaturePasses(name, levelText)
+local function creaturePasses(name)
 
     local names = getNameFilter()
 
-    if #names > 0 then
+    if #names == 0 then
+        return true
+    end
 
-        local lowered = tostring(name):lower()
-        local matched = false
+    local lowered = tostring(name):lower()
+    local matched = false
 
-        for _, wanted in ipairs(names) do
+    for _, wanted in ipairs(names) do
 
-            if lowered:find(wanted, 1, true) then
-                matched = true
-                break
-            end
-        end
-
-        local mode = UI.GetValue("creature_filter_mode") or 0
-
-        if mode == 0 and not matched then
-            return false
-        end
-
-        if mode == 1 and matched then
-            return false
+        if lowered:find(wanted, 1, true) then
+            matched = true
+            break
         end
     end
 
-    -- Unreadable levels (nil) are never filtered out by level.
-    local level = tonumber(levelText)
+    local mode = UI.GetValue("creature_filter_mode") or 0
 
-    if level then
-
-        local minLevel = UI.GetValue("creature_min_level") or 0
-        local maxLevel = UI.GetValue("creature_max_level") or 0
-
-        if minLevel > 0 and level < minLevel then
-            return false
-        end
-
-        if maxLevel > 0 and level > maxLevel then
-            return false
-        end
+    if mode == 0 then
+        return matched
     end
 
-    return true
+    return not matched
 end
-
--- ==========================================
--- DRAWINGS (created lazily, only when first shown)
--- ==========================================
 
 -- ==========================================
 -- DRAWING BUDGET
@@ -1081,16 +955,14 @@ local function ensureText(data, category)
 
         if not data.NameText then
 
-            -- The five Texts appear together or not at all, so a failed
-            -- budget check never leaves a half-built row behind.
-            if not canCreateDrawings(5) then
+            -- The name and distance Texts appear together or not at
+            -- all, so a failed budget check never leaves a half-built
+            -- row behind.
+            if not canCreateDrawings(2) then
                 return false
             end
 
             data.NameText = createText(false)
-            data.LevelText = createText(false)
-            data.GenderText = createText(false)
-            data.TorporText = createText(false)
             data.DistanceText = createText(false)
         end
 
@@ -1149,9 +1021,6 @@ local function hideData(data)
 
     setVisible(data, "TextShown", data.Text, false)
     setVisible(data, "NameShown", data.NameText, false)
-    setVisible(data, "LevelShown", data.LevelText, false)
-    setVisible(data, "GenderShown", data.GenderText, false)
-    setVisible(data, "TorporShown", data.TorporText, false)
     setVisible(data, "DistShown", data.DistanceText, false)
     setVisible(data, "LineShown", data.Line, false)
 end
@@ -1324,11 +1193,6 @@ local function addObject(obj, category, knownPart)
     if category == "Creatures" then
         -- DisplayName is what the game's own wild nameplate shows.
         data.Label = getCreatureName(obj)
-        data.Level = getCreatureLevel(obj)
-        data.Gender, data.GenderColor = getCreatureGender(obj)
-        data.TorporPercent = getCreatureTorporPercent(obj)
-        data.NextTorporUpdate = 0
-        applyWildTag(obj, data)
     end
 
     tracked[category][obj] = data
@@ -1348,9 +1212,6 @@ local function removeObject(obj, category)
     releaseDrawing(data.Text)
 
     releaseDrawing(data.NameText)
-    releaseDrawing(data.LevelText)
-    releaseDrawing(data.GenderText)
-    releaseDrawing(data.TorporText)
     releaseDrawing(data.DistanceText)
 
     releaseDrawing(data.Line)
@@ -1622,7 +1483,7 @@ local function scanAll()
                 root,
                 nil,
                 function(model)
-                    return creaturePasses(model.Name, getCreatureLevel(model))
+                    return creaturePasses(model.Name)
                 end
             )
         end
@@ -1643,7 +1504,7 @@ end
 -- KEYBINDS -> FLIP THE CHECKBOX
 -- ==========================================
 -- The menu keybind widget is only a key picker. We read the key
--- you chose (kb:GetKey()) and watch it with iskeypressed.
+-- you chose (kb:Get()) and watch it with iskeypressed.
 
 local nameToVK = {
     MouseButton1 = 0x01, MouseButton2 = 0x02, MouseButton3 = 0x04,
@@ -1728,7 +1589,7 @@ task.spawn(function()
             if kb then
 
                 local ok, key = pcall(function()
-                    return kb:GetKey()
+                    return kb:Get()
                 end)
 
                 if ok then
@@ -1742,7 +1603,10 @@ task.spawn(function()
                 print("ESP keybind", name, "-> VK", vk)
             end
 
-            if vk ~= 0 then
+            -- a key being typed into the menu must not fire an ESP keybind
+            local capturing = Lib.Capturing == true
+
+            if vk ~= 0 and not capturing then
 
                 local ok, down = pcall(iskeypressed, vk)
                 down = ok and down == true
@@ -1771,19 +1635,17 @@ end)
 -- that is not built yet return nil and are simply skipped.
 
 local savedIds = {
-    "lid_enabled", "notes_text", "lid_tracer", "notes_range", "notes_size",
-    "container_enabled", "container_text", "container_show_health",
+    "lid_enabled", "lid_tracer", "notes_range", "notes_size",
+    "container_enabled", "container_show_health",
     "container_only_destructible", "container_tracer",
     "container_range", "container_size",
-    "turret_enabled", "turret_text", "turret_show_health", "turret_tracer",
+    "turret_enabled", "turret_show_health", "turret_tracer",
     "turret_range", "turret_size",
-    "sleeper_enabled", "sleeper_text", "sleeper_tracer",
+    "sleeper_enabled", "sleeper_tracer",
     "sleeper_range", "sleeper_size",
-    "creature_enabled", "creature_show_name", "creature_show_level",
-    "creature_show_gender", "creature_show_torpor", "creature_show_distance",
+    "creature_enabled", "creature_show_name", "creature_show_distance",
     "creature_tracer", "creature_range", "creature_size",
     "creature_filter", "creature_filter_mode",
-    "creature_min_level", "creature_max_level",
     "esp_fps", "smooth_speed", "scan_interval", "refresh_key_on",
     "panic_hide", "max_notes", "max_containers", "max_turrets",
     "max_creatures", "max_sleepers", "drawing_budget"
@@ -1795,8 +1657,6 @@ local colourGetters = {
     turret_color = function() return colors.Turrets end,
     sleeper_color = function() return colors.Sleepers end,
     creature_name_color = function() return creatureNameColor end,
-    creature_level_color = function() return creatureLevelColor end,
-    creature_torpor_color = function() return creatureTorporColor end,
     creature_distance_color = function() return creatureDistanceColor end,
     creature_color = function() return colors.Creatures end
 }
@@ -1880,7 +1740,7 @@ task.spawn(function()
             -- GetKey() can still be nil right after a rebuild; converting
             -- inside the pcall keeps one bad widget from killing the loop.
             local ok, vk = pcall(function()
-                return toVK(widget:GetKey())
+                return toVK(widget:Get())
             end)
 
             if ok and vk and savedSettings["kb_" .. name] ~= vk then
@@ -1958,7 +1818,7 @@ task.spawn(function()
                     removeList[#removeList + 1] = obj
 
                 elseif category == "Creatures"
-                    and not creaturePasses(data.Label, data.Level) then
+                    and not creaturePasses(data.Label) then
 
                     removeList[#removeList + 1] = obj
 
@@ -1994,69 +1854,17 @@ end)
 -- while the target moves. Distance changes constantly and is laid out
 -- separately in the render loop, so it never forces a rebuild here.
 
-local function buildCreatureLayout(
-    data, textSize,
-    showName, showLevel, showGender, showTorpor
-)
+local function buildCreatureLayout(data, textSize)
 
     local name = tostring(data.Label or "Creature")
 
-    -- Fields the game has not replicated are left out, not drawn as "?".
-    showLevel = showLevel and data.Level ~= nil
-    showGender = showGender and data.Gender ~= nil
-    showTorpor = showTorpor and data.TorporPercent ~= nil
-
-    local level = showLevel and ("[lvl " .. tostring(data.Level) .. "]") or ""
-    local genderLabel = showGender and ("[" .. data.Gender .. "]") or ""
-    local torporLabel = showTorpor
-        and string.format("[T %.0f%%]", data.TorporPercent)
-        or ""
-
-    local gap = textSize * 0.35
-
-    local nameWidth = showName and math.max(#name * textSize * 0.55, textSize) or 0
-    local levelWidth = showLevel and math.max(#level * textSize * 0.55, textSize) or 0
-    local genderWidth = showGender and math.max(#genderLabel * textSize * 0.55, textSize) or 0
-    local torporWidth = showTorpor and math.max(#torporLabel * textSize * 0.55, textSize) or 0
-
-    local visibleCount = 0
-    if showName then visibleCount = visibleCount + 1 end
-    if showLevel then visibleCount = visibleCount + 1 end
-    if showGender then visibleCount = visibleCount + 1 end
-    if showTorpor then visibleCount = visibleCount + 1 end
-
-    local staticWidth = nameWidth + levelWidth + genderWidth + torporWidth
-        + math.max(0, visibleCount - 1) * gap
-
-    -- Offsets from the left edge of the non-distance group.
-    local levelX = showName and nameWidth + gap or 0
-    local genderX = levelX + (showLevel and levelWidth + gap or 0)
-    local torporX = genderX + (showGender and genderWidth + gap or 0)
-
     data.NameText.Text = name
     data.NameText.Size = textSize
-    data.LevelText.Text = level
-    data.LevelText.Size = textSize
-    data.GenderText.Text = genderLabel
-    data.GenderText.Size = textSize
-    data.TorporText.Text = torporLabel
-    data.TorporText.Size = textSize
 
     return {
         size = textSize,
         label = data.Label,
-        level = data.Level,
-        gender = data.Gender,
-        torpor = data.TorporPercent,
-        showName = showName,
-        showLevel = showLevel,
-        showGender = showGender,
-        showTorpor = showTorpor,
-        staticWidth = staticWidth,
-        visibleCount = visibleCount,
-        levelX = levelX,
-        genderX = genderX,
-        torporX = torporX
+        staticWidth = math.max(#name * textSize * 0.55, textSize)
     }
 end
 
@@ -2090,12 +1898,6 @@ local function renderFrame(dt)
     local stickySlot = renderTick % 4
     local refreshSlot = renderTick % SLOT_COUNT
 
-    -- A wild creature's level and gender only exist in the game's own
-    -- name tag, which is redrawn a few times a second; twice a second is
-    -- plenty and keeps this off the per-frame path.
-    if renderTick % 10 == 0 then
-        scanWildTags()
-    end
 
     -- PANIC: hide every label and tracer at once without touching the
     -- category toggles, so pressing the key again brings everything back.
@@ -2133,9 +1935,6 @@ local function renderFrame(dt)
     -- Read UI controls once per render tick, not once for every tracked creature.
     local creatureEnabled = UI.GetValue("creature_enabled") ~= false
     local showCreatureName = UI.GetValue("creature_show_name") ~= false
-    local showCreatureLevel = UI.GetValue("creature_show_level") ~= false
-    local showCreatureGender = UI.GetValue("creature_show_gender") ~= false
-    local showCreatureTorpor = UI.GetValue("creature_show_torpor") ~= false
     local showCreatureDistance = UI.GetValue("creature_show_distance") ~= false
     local creatureTracer = UI.GetValue("creature_tracer") ~= false
     local showContainerHealth = UI.GetValue("container_show_health") ~= false
@@ -2162,8 +1961,8 @@ local function renderFrame(dt)
         local rangeSquared = range * range
         local color = colors[category]
         local textSize = getTextSize(category)
-        local showCategoryText = textKeys[category] ~= nil
-            and UI.GetValue(textKeys[category]) ~= false
+        -- every ESP label is always on now (the Show Text toggles are gone)
+        local showCategoryText = category ~= "Creatures"
 
         for obj, data in pairs(bucket) do
 
@@ -2266,72 +2065,24 @@ local function renderFrame(dt)
                     continue
                 end
 
-                -- Attributes are replicated late (and level can arrive
-                -- after the creature is first tracked), so all three are
-                -- re-read every two seconds, one creature per tick.
-                if now >= (data.NextTorporUpdate or 0)
-                    and data.Slot == refreshSlot then
-                    data.Level = getCreatureLevel(obj)
-                    data.Gender, data.GenderColor = getCreatureGender(obj)
-                    data.TorporPercent = getCreatureTorporPercent(obj)
-                    data.NextTorporUpdate = now + 2
-                    applyWildTag(obj, data)
-                end
-
                 local layout = data.Layout
 
-                -- Rebuild the strings, widths and offsets only when something
-                -- that affects them changed. Distance is not part of this
-                -- layout, so a moving target only moves the texts.
+                -- Only the name and its width live in the layout; distance
+                -- is laid out below and changes on its own.
                 if not layout
                     or layout.size ~= textSize
-                    or layout.label ~= data.Label
-                    or layout.level ~= data.Level
-                    or layout.gender ~= data.Gender
-                    or layout.torpor ~= data.TorporPercent
-                    or layout.showName ~= showCreatureName
-                    or layout.showLevel ~= showCreatureLevel
-                    or layout.showGender ~= showCreatureGender
-                    or layout.showTorpor ~= showCreatureTorpor then
+                    or layout.label ~= data.Label then
 
-                    layout = buildCreatureLayout(
-                        data,
-                        textSize,
-                        showCreatureName,
-                        showCreatureLevel,
-                        showCreatureGender,
-                        showCreatureTorpor
-                    )
-
+                    layout = buildCreatureLayout(data, textSize)
                     data.Layout = layout
                 end
 
                 local nameText = data.NameText
-                local levelText = data.LevelText
-                local genderText = data.GenderText
-                local torporText = data.TorporText
                 local distanceText = data.DistanceText
-
-                local genderColor = data.GenderColor or creatureGenderDefaultColor
 
                 if data.LastNameColor ~= creatureNameColor then
                     data.LastNameColor = creatureNameColor
                     nameText.Color = creatureNameColor
-                end
-
-                if data.LastLevelColor ~= creatureLevelColor then
-                    data.LastLevelColor = creatureLevelColor
-                    levelText.Color = creatureLevelColor
-                end
-
-                if data.LastGenderColor ~= genderColor then
-                    data.LastGenderColor = genderColor
-                    genderText.Color = genderColor
-                end
-
-                if data.LastTorporColor ~= creatureTorporColor then
-                    data.LastTorporColor = creatureTorporColor
-                    torporText.Color = creatureTorporColor
                 end
 
                 if data.LastDistanceColor ~= creatureDistanceColor then
@@ -2372,7 +2123,7 @@ local function renderFrame(dt)
                 local distanceX = layout.staticWidth
                 local totalWidth = layout.staticWidth + distanceWidth
 
-                if showCreatureDistance and layout.visibleCount > 0 then
+                if showCreatureDistance then
                     distanceX = distanceX + gap
                     totalWidth = totalWidth + gap
                 end
@@ -2380,14 +2131,11 @@ local function renderFrame(dt)
                 local originX = data.Position.X - totalWidth / 2
                 local y = data.Position.Y
 
-                setVisible(data, "NameShown", nameText, layout.showName)
-                setVisible(data, "LevelShown", levelText, layout.showLevel)
-                setVisible(data, "GenderShown", genderText, layout.showGender)
-                setVisible(data, "TorporShown", torporText, layout.showTorpor)
+                setVisible(data, "NameShown", nameText, showCreatureName)
                 setVisible(data, "DistShown", distanceText, showCreatureDistance)
 
-                -- All five texts follow the same smoothed position, so a
-                -- stationary target (or an unchanged layout) writes none.
+                -- Both texts follow the same smoothed position, so a
+                -- stationary target writes none.
                 if data.LastPX ~= data.Position.X
                     or data.LastPY ~= y
                     or data.LastTotalWidth ~= totalWidth
@@ -2398,20 +2146,8 @@ local function renderFrame(dt)
                     data.LastTotalWidth = totalWidth
                     data.LastLayout = layout
 
-                    if layout.showName then
+                    if showCreatureName then
                         nameText.Position = Vector2.new(originX, y)
-                    end
-
-                    if layout.showLevel then
-                        levelText.Position = Vector2.new(originX + layout.levelX, y)
-                    end
-
-                    if layout.showGender then
-                        genderText.Position = Vector2.new(originX + layout.genderX, y)
-                    end
-
-                    if layout.showTorpor then
-                        torporText.Position = Vector2.new(originX + layout.torporX, y)
                     end
 
                     if showCreatureDistance then
@@ -2600,6 +2336,16 @@ local renderConnection = RunService.RenderStepped:Connect(function(dt)
 end)
 
 -- ==========================================
+-- START THE MENU
+-- ==========================================
+-- skeet_lib builds the widgets without drawing them. Init() starts its own
+-- render loop, which paints the window, the tabs and the notifications.
+
+Lib:Init()
+
+print("menu drawing")
+
+-- ==========================================
 -- CLEANUP HOOK (used by the next re-run)
 -- ==========================================
 
@@ -2614,12 +2360,20 @@ local function cleanup()
     pcall(clearAll)
 
     pcall(function()
-        UI.RemoveTab("Primal Evolved")
+        if Lib and Lib.Unload then
+            Lib:Unload()
+        end
     end)
 end
 
 if type(_G) == "table" then
     _G.PrimalESP_Cleanup = cleanup
 end
+
+print("menu built")
+
+pcall(function()
+    Lib:Notify("Primal Evolved ESP loaded", 4)
+end)
 
 print("loaded successfully!")
